@@ -6,8 +6,14 @@ const limit = 10 * 1024 * 1024
 
 // A single read can contain both the turn response and the entire turn stream.
 async function* frames(stream: Readable) {
-  let parts: Buffer[] = []
+  const parts: Buffer[] = []
   let length = 0
+  function finish() {
+    const bytes = parts.length === 1 ? parts[0]! : Buffer.concat(parts, length)
+    parts.length = 0
+    length = 0
+    return bytes.toString('utf8').trim()
+  }
   for await (const chunk of stream) {
     const bytes = chunk as Buffer
     let offset = 0
@@ -16,19 +22,22 @@ async function* frames(stream: Readable) {
       const piece = bytes.subarray(offset, next === -1 ? bytes.length : next)
       length += piece.length
       if (length > limit) throw new SymphonyError('response_error', 'Protocol frame exceeds 10 MiB')
-      parts.push(piece)
+      if (piece.length) parts.push(piece)
       if (next === -1) break
-      const line = Buffer.concat(parts, length).toString('utf8').trim()
-      parts = []
-      length = 0
       offset = next + 1
+      if (!length) continue
+      const line = finish()
       if (line) yield line
     }
+  }
+  if (length) {
+    const line = finish()
+    if (line) yield line
   }
 }
 
 export async function bounded<T>(
-  promise: Promise<T>,
+  start: () => Promise<T>,
   signal: AbortSignal,
   ms: number,
   category: string,
@@ -43,7 +52,7 @@ export async function bounded<T>(
       signal.addEventListener('abort', abort, { once: true })
       timer = setTimeout(() => reject(new SymphonyError(category, 'App server timed out')), ms)
     })
-    return await Promise.race([promise, expiry])
+    return await Promise.race([start(), expiry])
   } finally {
     clearTimeout(timer)
     if (abort) signal.removeEventListener('abort', abort)
@@ -76,7 +85,7 @@ export class Transport {
   }
 
   async read(ms: number, category: string): Promise<Fields | null> {
-    const frame = await bounded(this.input.next(), this.signal, ms, category)
+    const frame = await bounded(() => this.input.next(), this.signal, ms, category)
     if (frame.done) {
       if (this.child.exitCode === 127)
         throw new SymphonyError('command_not_found', 'Check the app server command')

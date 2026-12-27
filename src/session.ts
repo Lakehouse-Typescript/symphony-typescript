@@ -168,7 +168,7 @@ export class Session {
     let result: ToolResult = { success: false, output: { error: 'Unsupported tool' } }
     if (nonblank(tool) && this.tracker.tools?.some((t) => t.name === tool) && this.tracker.executeTool) {
       result = await bounded(
-        this.tracker.executeTool(tool, args, issue, this.io.signal),
+        () => this.tracker.executeTool!(tool, args, issue, this.io.signal),
         this.io.signal,
         ms,
         'turn_timeout',

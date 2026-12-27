@@ -1,21 +1,25 @@
-# Symphony TypeScript
+# Symphony TypeScript — Repository workflows and task scheduling
 
 Run a repository workflow for each eligible task in GitHub Issues, GitHub Projects, Linear or a local JSON file. Each task gets a reusable directory, a session with its own thread, and a place in a shared queue. The command line and TypeScript library use the same scheduler.
 
+Node.js 22.15+ · [Quick start](#quick-start) · [Run your own tasks](#run-your-own-tasks) · [Resume a task](#resume-a-task) · [Features](FEATURES.md) · [Examples](examples) · [Development](#development) · [License](#license)
+
 This implementation follows the [Symphony service specification](https://github.com/openai/symphony/blob/main/SPEC.md). It targets trusted Linux environments with Bash, `flock` from util-linux and Node.js 22.15 or newer.
 
-## Try it locally
+## Quick start
 
-From the source directory, install the locked dependencies and start the offline demo.
+Run the [offline demo](examples/demo.mjs) from the source directory. It creates
+a temporary workspace and uses the [demo worker](examples/demo-worker.mjs)
+so you can follow the full task lifecycle locally.
 
 ```sh
 npm ci
-npm run demo
+npm run demo -- --once
 ```
 
-Open the loopback address printed in the terminal. Watch three simulated tasks share two slots, open a task to see its turns, and check the generated `RESULT.md` in its workspace. The demo uses a temporary directory and a local protocol fixture. Ctrl+C stops the service and removes the demo directory.
+A successful run reports three workspaces, six turns and three handoffs.
 
-For a quick check that exits on its own, run `npm run demo -- --once`. A successful run reports three workspaces, six turns and three handoffs.
+For the interactive dashboard, run `npm run demo` and open the loopback address printed in the terminal. Watch three simulated tasks share two slots, open a task to see its turns, and check the generated `RESULT.md` in its workspace. The demo uses a temporary directory and a local protocol fixture. Ctrl+C stops the service and removes the demo directory.
 
 ## Run your own tasks
 
@@ -25,7 +29,9 @@ npm start -- --check
 npm start -- --port 4000
 ```
 
-Visit [the local dashboard](http://127.0.0.1:4000). The included [WORKFLOW.md](WORKFLOW.md) watches an initially empty [tasks.json](tasks.json) every five seconds. `--check` validates configuration and exits. An explicit workflow path selects a different file. Both `symphony` and `symphony-typescript` are available as installed CLI names.
+Visit [the local dashboard](http://127.0.0.1:4000). In the source checkout, `WORKFLOW.md` watches the initially empty `tasks.json` every five seconds. `--check` validates the configuration and exits.
+
+The installed commands `symphony` and `symphony-typescript` read `WORKFLOW.md` from your working directory. Pass a path to select a different workflow, for example `symphony ./team/WORKFLOW.md --check`.
 
 For real tasks, install and authenticate a compatible [stdio app server](https://github.com/openai/symphony/blob/main/SPEC.md#10-agent-runner-protocol-coding-agent-integration). Adding an eligible row starts work automatically and can consume paid usage. For example, save this array in the task file.
 
@@ -48,7 +54,7 @@ Change the state to `Review` to stop work and keep the directory for inspection.
 
 ## Resume a task
 
-When a run needs input, open **Blocked** on the dashboard and select the task. Add the missing context to the task or its workspace, then choose **Resume task**. The CLI can also contact the running service.
+When a run needs input, open **Blocked** on the dashboard and select the task. Add the requested details to the task or its workspace, then choose **Resume task**. The CLI can also contact the running service.
 
 ```sh
 npm start -- --resume LOCAL-1 --port 4000
@@ -69,7 +75,7 @@ npm start -- examples/github.md --check
 npm start -- examples/github.md --port 4000
 ```
 
-The **Review** queue shows linked pull requests, checks and the current commit. A failed check or requested change makes the task eligible again. GitHub access is read-only. You control pushes and merges. [Review routing](FEATURES.md#pull-request-review) covers draft changes, multiple links and check results.
+The **Review** queue shows linked pull requests, checks and the current commit. The scheduler picks up the task again when a check needs attention or a reviewer requests changes. GitHub access is read-only. You control pushes and merges. [Review routing](FEATURES.md#pull-request-review) covers draft changes, multiple links and check results.
 
 ## Run with Linear
 
@@ -84,6 +90,11 @@ npm start -- examples/WORKFLOW.md --port 4000
 The smoke check reads active tasks and refreshes up to five by ID. The scheduler reads tracker state. Use the board to move work to review, or enable the optional GraphQL tool for a trusted workflow with its own handoff instructions. [Tracker profiles and operational settings](FEATURES.md) describe the permissions, defaults, and error categories.
 
 ## Use the library
+
+From the built checkout, save this as `service.mts` alongside `WORKFLOW.md`.
+Run `node --experimental-strip-types service.mts` and open the printed URL.
+The example starts a scheduler, so use a dedicated workspace root and begin
+with an empty task list. Press Ctrl+C to close the dashboard and scheduler.
 
 ```ts
 import { Orchestrator, serveStatus } from 'symphony-typescript'
@@ -103,7 +114,21 @@ try {
 
 `Orchestrator.create` accepts optional `log`, `worker`, `env` and `trackerFactory` settings. The environment option supplies workflow and tracker references. Shell processes inherit the host environment with tracker credentials removed. Embedders can use `tick()` for a single cycle, `requestRefresh()` for a queued poll, `detail(identifier)` for recent events, and `resume(identifier)` for a blocked task. Call `stop()` to release timers, child processes and watchers.
 
-## Local verification
+## Handle errors
+
+Import `SymphonyError` and `isSymphonyError` from `symphony-typescript` or
+`symphony-typescript/errors`. Use `isSymphonyError(error, 'invalid_workflow')`
+to narrow a caught value and its `category` in TypeScript. The guard checks
+the error class and the exact category.
+
+## Resource cleanup
+
+Use `await using` with `Orchestrator` to call `stop()` on scope exit.
+
+Keep the orchestrator in scope while polling. Scope exit stops the watcher and waits for
+shutdown.
+
+## Development
 
 | Command | Checks |
 | --- | --- |
@@ -126,18 +151,6 @@ npm run build
 node --test test/recovery.test.mjs
 ```
 
-Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+## License
 
-## Handle errors
-
-Import `SymphonyError` and `isSymphonyError` from `symphony-typescript` or
-`symphony-typescript/errors`. Use `isSymphonyError(error, 'invalid_workflow')`
-to narrow a caught value and its `category` in TypeScript. The guard checks
-the error class and the exact category.
-
-## Resource cleanup
-
-Use `await using` with `Orchestrator` to call `stop()` on scope exit.
-
-Keep the orchestrator in scope while polling. Scope exit stops the watcher and waits for
-shutdown.
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

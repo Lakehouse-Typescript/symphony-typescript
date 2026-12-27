@@ -53,7 +53,7 @@ export class GitHubClient {
     }
     const { status, headers } = response
     if (!response.ok) {
-      await response.body?.cancel()
+      void response.body?.cancel().catch(() => undefined)
       if (allowMissing && status === 404) return undefined
       if (
         status === 429 ||

@@ -48,6 +48,13 @@ async function linear(t, respond, extra = {}) {
   return { tracker, requests, logs }
 }
 
+test('a failed response cleanup keeps the Linear rate limit error', async (t) => {
+  const { tracker } = await linear(t, () => ({}))
+  const body = new ReadableStream({ cancel() { throw new Error('cleanup failed') } })
+  t.mock.method(globalThis, 'fetch', async () => new Response(body, { status: 429 }))
+  await assert.rejects(tracker.fetchIssuesByStates(['Todo']), { category: 'tracker_rate_limited' })
+})
+
 test('normalization needs explicit eligibility, cleans labels, preserves metadata and parses instants', () => {
   assert.equal(normalizeIssue({ ...issue(), dispatchable: undefined }), null)
   const i = issue('x', {

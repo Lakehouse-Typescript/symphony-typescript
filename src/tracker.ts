@@ -182,7 +182,7 @@ class LinearTracker implements Tracker {
       throw new SymphonyError('tracker_request', 'Linear request failed')
     }
     if ([401, 403, 429].includes(response.status)) {
-      await response.body?.cancel()
+      void response.body?.cancel().catch(() => undefined)
       if (response.status === 429)
         throw new SymphonyError('tracker_rate_limited', 'Linear rate limit reached')
       throw new SymphonyError('tracker_auth', 'Linear rejected the credential')

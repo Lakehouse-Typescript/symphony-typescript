@@ -207,6 +207,13 @@ test('repository refresh deduplicates IDs, separates missing tasks from malforme
     await assert.rejects(tracker.fetchIssuesByIds(['1', id]), { category: 'tracker_response' })
 })
 
+test('a failed response cleanup keeps the tracker status error', async (t) => {
+  const { adapter } = await server(t, () => ({}))
+  const body = new ReadableStream({ cancel() { throw new Error('cleanup failed') } })
+  t.mock.method(globalThis, 'fetch', async () => new Response(body, { status: 503 }))
+  await assert.rejects(adapter().fetchIssuesByStates(['open']), { category: 'tracker_status' })
+})
+
 for (const [status, expected] of [
   [401, 'tracker_auth'],
   [403, 'tracker_rate_limited'],
