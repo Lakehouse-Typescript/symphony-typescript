@@ -6,9 +6,9 @@ The CLI accepts `symphony [path] [--check] [--port PORT]`. The default path is `
 
 | Setting | Default and behavior |
 | --- | --- |
-| `tracker.kind` | Required. Choose `file` or `linear`. Each profile below owns its `tracker.provider` settings. |
-| `tracker.active_states` | `Todo` and `In Progress` |
-| `tracker.terminal_states` | `Closed`, `Cancelled`, `Canceled`, `Duplicate`, `Done`. Terminal states take precedence. |
+| `tracker.kind` | Required. Choose `file`, `linear`, `github` or `github_project`. Each profile below owns its `tracker.provider` settings. |
+| `tracker.active_states` | `open` for GitHub Issues, `Todo` and `In Progress` for the other profiles |
+| `tracker.terminal_states` | `closed` for GitHub Issues. Other profiles use `Closed`, `Cancelled`, `Canceled`, `Duplicate`, `Done`. Terminal states take precedence. |
 | `tracker.required_labels` | Empty list. Each configured label must match. A blank entry makes every task ineligible. |
 | `polling.interval_ms` | 30,000 ms between cycles, with an immediate startup poll |
 | `workspace.root` | The system temporary directory plus `symphony_workspaces`. Relative paths resolve alongside the workflow. Paths accept `~` and whole-value `$NAME` references. |
@@ -32,13 +32,37 @@ The prompt uses strict Liquid with `issue` and `attempt` in scope. The first att
 
 ## Tracker profiles
 
-Both adapters return unique dispatch IDs and complete task snapshots. State and label comparisons trim whitespace and ignore case. Labels are lowercase, deduplicated and nonblank. Integer priorities 1 through 4 sort first, then other values. Creation time sorts oldest first, followed by identifier. Optional timestamps become UTC ISO strings for valid RFC 3339 instants. Missing or unusable metadata becomes null or an empty list. A malformed candidate is logged and omitted. A malformed requested snapshot fails the entire refresh. An empty state or ID list returns an empty array immediately.
+All adapters return unique dispatch IDs and complete task snapshots. State and label comparisons trim whitespace and ignore case. Labels are lowercase, deduplicated and nonblank. Integer priorities 1 through 4 sort first, then other values. Creation time sorts oldest first, followed by identifier. Optional timestamps become UTC ISO strings for valid RFC 3339 instants. Missing or unusable metadata becomes null or an empty list. A malformed candidate is logged and omitted. A malformed requested snapshot fails the entire refresh. An empty state or ID list returns an empty array immediately.
 
 ### Local JSON
 
 Use `kind: file` with a required `provider.path`. The path supports the workflow's local path expansion rules. The adapter reads the complete JSON array on each lookup. Save updates by replacing the file atomically when writing from another process.
 
 Each record supplies nonblank strings for `id`, `identifier`, `title` and `state`, plus a boolean `dispatchable`. Use a stable opaque ID, a distinct human identifier for each task, and an explicit routing decision. Optional fields are `description`, `priority`, `branch_name`, `url`, `assignee_id`, `labels`, `blocked_by`, `native_ref`, `created_at` and `updated_at`. A blocker holds an ID, identifier and state. Keep `native_ref` limited to public task metadata because templates can read it. The file adapter is read-only and credential-free.
+
+### GitHub Issues and Projects
+
+Use `kind: github` for [repository issues](https://docs.github.com/en/rest/issues/issues#list-repository-issues) or `kind: github_project` for [project items](https://docs.github.com/en/graphql/reference/projects). The host reads GitHub through REST and GraphQL. Each request has a 30-second timeout. Workflow and hook credentials are separate, so configure Git with its own access for private clones.
+
+| Provider field | Value |
+| --- | --- |
+| `repo` | `owner/repo` or `$NAME`. Required for repository issues. Optional for Projects to restrict the board to one repository. |
+| `project_id` | Required for Projects. Use the GraphQL node ID, such as `PVT_...`, or `$NAME`. |
+| `status_field` | Single-select project field, defaults to `Status`. Set active and terminal states to its option names. Include `Closed` for closed issues. |
+| `token` | Defaults to `GITHUB_TOKEN`, then `GH_TOKEN`. A custom `$NAME` takes precedence. |
+| `api_url` | Defaults to `https://api.github.com`. Accepts an HTTPS API root, an enterprise `/api/v3` URL, or loopback HTTP for fixtures. |
+| `assignee` | Optional login or `$NAME`. Any matching assignee qualifies. |
+| `watch_pull_requests` | Boolean, defaults to false. The example workflows opt into review routing. |
+
+Repository reads use pages of 100 and up to five simultaneous ID refreshes. Issue 42 uses the ID `42` and identifier `GH-42`. A 404 on a single issue releases the claim. Pull request records stay outside the issue queue.
+
+Project reads use cursor pages and ID batches of 50. Each task uses the project item ID. A single-repository board uses `GH-42`, while a board spanning repositories uses identifiers like `owner/repo#42`. The adapter selects current issue items, reads up to 100 labels and assignees, and checks project membership on refresh. A closed issue takes precedence over its column. Archived items, drafts and pull requests stay outside the queue.
+
+### Pull request review
+
+With `watch_pull_requests: true`, Symphony reads [open pull requests linked to each eligible issue](https://docs.github.com/en/graphql/reference/issues) in batches of 25 issues. A task with one linked pull request in its repository can run when the review requests changes or the current head reports a failed check. Drafts, pending reviews, clean checks, multiple links and links to another repository wait in **Review**. Removing the link returns the task to ordinary scheduling. A confirmed terminal state triggers workspace cleanup.
+
+The dashboard and JSON API expose the review decision, aggregate check state, branch, commit and link for a single matching pull request. Templates can use `issue.native_ref.repo`, `number`, `node_id`, `project_id`, `project_item_id` and `pull_request` under `issue.native_ref`. The example workflows ask the worker to verify the checkout before editing. The operator owns publishing, feedback and merging.
 
 ### Linear
 
@@ -81,7 +105,7 @@ Workspace names retain ASCII letters, digits, periods, underscores and hyphens. 
 
 ## Status and errors
 
-Structured key-value logs go to stderr. They identify the task, session, outcome and concise error category. The optional loopback server exposes the dashboard at `/`, a snapshot at `GET /api/v1/state`, per-task events at `GET /api/v1/<encoded identifier>` and immediate polling through `POST /api/v1/refresh`. Use `POST /api/v1/<encoded identifier>/resume` to start a fresh attempt for a blocked task. Refresh and successful resumes return 202. A missing block returns 404, an inactive task or busy slot returns 409, and a failed eligibility check returns 503. Unknown tasks return 404, unsupported methods return 405, and an unavailable scheduler returns 503. Treat access to the local machine as access to this unauthenticated status surface.
+Structured key-value logs go to stderr. They identify the task, session, outcome and concise error category. The optional loopback server exposes the dashboard at `/`, a snapshot at `GET /api/v1/state`, per-task events at `GET /api/v1/<encoded identifier>` and immediate polling through `POST /api/v1/refresh`. The snapshot includes `running`, `retrying`, `blocked` and `reviewing` arrays with matching counts. Use `POST /api/v1/<encoded identifier>/resume` to start a fresh attempt for a blocked task. Refresh and successful resumes return 202. A missing block returns 404, an inactive task or busy slot returns 409, and a failed eligibility check returns 503. Unknown tasks return 404, unsupported methods return 405, and an unavailable scheduler returns 503. Treat access to the local machine as access to this unauthenticated status surface.
 
 Aggregate token counters use changes in cumulative thread totals. Runtime adds elapsed time across simultaneous and finished attempts. The service keeps up to 24 events per task and the latest attempt for 100 finished tasks. The summary shows the 15 most recent tasks.
 

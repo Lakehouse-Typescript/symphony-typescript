@@ -16,80 +16,11 @@ import {
   type ToolSpec,
 } from './core.js'
 import { expand, localPath, reference, type Workflow } from './workflow.js'
+import { normalizeIssue, unique, responseError, configError } from './issue.js'
+import { GitHubTracker } from './github.js'
 
-function responseError(): never {
-  throw new SymphonyError('tracker_response', 'Tracker returned incomplete or invalid data')
-}
-function configError(key: string): never {
-  throw new SymphonyError('invalid_tracker_config', 'Check tracker.provider.' + key)
-}
-const optional = (s: unknown) => (typeof s === 'string' ? s : null)
 const nodes = (s: unknown): unknown[] => (object(s) && Array.isArray(s.nodes) ? s.nodes : [])
-const nameOf = (s: unknown) => (object(s) ? optional(s.name) : null)
-
-function instant(value: unknown) {
-  if (
-    typeof value !== 'string' ||
-    !/^\d{4}-\d\d-\d\d[Tt]\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[+-]\d\d:\d\d)$/.test(value)
-  )
-    return null
-  const date = new Date(value)
-  if (!Number.isFinite(date.getTime()) || Number(value.slice(11, 13)) > 23) return null
-  const day = value.slice(0, 10)
-  return new Date(day).toISOString().slice(0, 10) === day ? date.toISOString() : null
-}
-
-export function normalizeIssue(raw: unknown): Issue | null {
-  if (
-    !object(raw) ||
-    !nonblank(raw.id) ||
-    !nonblank(raw.identifier) ||
-    !nonblank(raw.title) ||
-    !nonblank(raw.state) ||
-    typeof raw.dispatchable !== 'boolean'
-  )
-    return null
-  const labels = Array.isArray(raw.labels) ? raw.labels.filter(nonblank).map(normalize) : []
-  const blockers = Array.isArray(raw.blocked_by) ? raw.blocked_by.filter(object) : []
-  return {
-    id: raw.id,
-    identifier: raw.identifier,
-    title: raw.title,
-    state: raw.state,
-    dispatchable: raw.dispatchable,
-    description: optional(raw.description),
-    branch_name: optional(raw.branch_name),
-    url: optional(raw.url),
-    assignee_id: optional(raw.assignee_id),
-    priority: typeof raw.priority === 'number' && Number.isInteger(raw.priority) ? raw.priority : null,
-    native_ref: object(raw.native_ref) ? raw.native_ref : null,
-    labels: [...new Set(labels)],
-    blocked_by: blockers.map((b) => ({
-      id: optional(b.id),
-      identifier: optional(b.identifier),
-      state: optional(b.state),
-    })),
-    created_at: instant(raw.created_at),
-    updated_at: instant(raw.updated_at),
-  }
-}
-
-function unique(issues: (Issue | null)[], strict: boolean, log: Log): Issue[] {
-  const found = new Map<string, Issue>()
-  const identifiers = new Map<string, string>()
-  for (const issue of issues) {
-    if (!issue) {
-      if (strict) responseError()
-      log('warn', 'malformed_record_omitted')
-      continue
-    }
-    const previous = identifiers.get(issue.identifier)
-    if (previous !== undefined && previous !== issue.id) responseError()
-    identifiers.set(issue.identifier, issue.id)
-    found.set(issue.id, issue)
-  }
-  return [...found.values()]
-}
+const nameOf = (s: unknown) => (object(s) && typeof s.name === 'string' ? s.name : null)
 
 class FileTracker implements Tracker {
   get scope() {
@@ -191,14 +122,16 @@ class LinearTracker implements Tracker {
   readonly secretEnvironmentNames: string[]
   readonly tools: ToolSpec[]
   readonly #key: string
+  readonly #terminal: string[]
   readonly #endpoint: string
   readonly #project: string
   readonly #assignee?: string
   constructor(
-    private readonly settings: Workflow['tracker'],
+    settings: Workflow['tracker'],
     env: NodeJS.ProcessEnv,
     private readonly log: Log,
   ) {
+    this.#terminal = settings.terminalStates
     const provider = settings.provider
     const key = provider.api_key === undefined ? env.LINEAR_API_KEY : expand(provider.api_key, env)
     if (!nonblank(key)) throw new SymphonyError('missing_tracker_secret', 'Provide a Linear API key')
@@ -295,7 +228,7 @@ class LinearTracker implements Tracker {
         signal,
       )
       if (!object(issues) || !Array.isArray(issues.nodes)) responseError()
-      for (const row of issues.nodes) results.push(fromLinear(row, this.settings.terminalStates, assignee))
+      for (const row of issues.nodes) results.push(fromLinear(row, this.#terminal, assignee))
       const page = issues.pageInfo
       if (!object(page) || typeof page.hasNextPage !== 'boolean') responseError()
       if (!page.hasNextPage) break
@@ -320,7 +253,7 @@ class LinearTracker implements Tracker {
       )
       if (!object(issues) || !Array.isArray(issues.nodes)) responseError()
       for (const row of issues.nodes) {
-        const issue = fromLinear(row, this.settings.terminalStates, assignee)
+        const issue = fromLinear(row, this.#terminal, assignee)
         if (!issue || !batch.includes(issue.id)) responseError()
         results.push(issue)
       }
@@ -352,6 +285,8 @@ export function createTracker(
   logger?: Log,
 ): Tracker {
   const log = safeLog(logger)
+  if (workflow.tracker.kind === 'github' || workflow.tracker.kind === 'github_project')
+    return new GitHubTracker(workflow.tracker, env, log)
   if (workflow.tracker.kind === 'linear') return new LinearTracker(workflow.tracker, env, log)
   const path = localPath(workflow.tracker.provider.path, dirname(workflow.path), env, 'tracker.provider.path')
   return new FileTracker(path, log)

@@ -46,7 +46,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: { turn: { id: String(turns) } } })
     if (mode === 'slow-turn' || mode === 'early') continue
     if (mode === 'user-input') {
-      request(44, 'item/tool/requestUserInput')
+      request(44, 'item/tool/requestUserInput', {
+        questions: [{ question: 'Which release should this change target?' }],
+      })
       continue
     }
     if (mode === 'elicitation') {

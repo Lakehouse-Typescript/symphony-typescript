@@ -1,6 +1,6 @@
 # Symphony TypeScript
 
-Run a repository workflow for each eligible task in Linear or a local JSON file. Each task gets a reusable directory, a session with its own thread, and a place in a shared queue. The command line and TypeScript library use the same scheduler.
+Run a repository workflow for each eligible task in GitHub Issues, GitHub Projects, Linear or a local JSON file. Each task gets a reusable directory, a session with its own thread, and a place in a shared queue. The command line and TypeScript library use the same scheduler.
 
 This implementation follows the [Symphony service specification](https://github.com/openai/symphony/blob/main/SPEC.md). It targets trusted Linux environments with Bash, `flock` from util-linux and Node.js 22.15 or newer.
 
@@ -56,6 +56,21 @@ npm start -- --resume LOCAL-1 --port 4000
 
 Each service owns one workspace root. Use a separate root for each concurrent service. A private recovery file preserves blocked tasks, retry deadlines and interrupted attempts across restarts. The scheduler refreshes the task before starting a new session in the existing directory.
 
+## Run with GitHub
+
+Choose the [repository workflow](examples/github.md) for open issues or the [project workflow](examples/github-project.md) for a board's **Status** column. Both examples select tasks labeled `symphony`. Use a dedicated workspace root for each repository.
+
+1. Set `GITHUB_REPOSITORY` to `owner/repo` and `SOURCE_REPO_URL` to its clone URL. Configure Git's own read access for private clones.
+2. Provide a read-only `GITHUB_TOKEN` through your shell's secret manager. Grant access to the selected issues, pull requests and check results. For a board, add project read access and set `GITHUB_PROJECT_ID` to the [project node ID](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects).
+3. Validate the selected workflow and start the service. For a board, use `examples/github-project.md` in both commands.
+
+```sh
+npm start -- examples/github.md --check
+npm start -- examples/github.md --port 4000
+```
+
+The **Review** queue shows linked pull requests, checks and the current commit. A failed check or requested change makes the task eligible again. GitHub access is read-only. You control pushes and merges. [Review routing](FEATURES.md#pull-request-review) covers draft changes, multiple links and check results.
+
 ## Run with Linear
 
 Use [the Linear workflow](examples/WORKFLOW.md) with a dedicated test project and a repository you trust. Set `LINEAR_API_KEY` through your shell's secret manager. Set `LINEAR_PROJECT_SLUG` to the project's slug ID and `SOURCE_REPO_URL` to the clone URL. The workflow selects tasks with the `symphony` label and runs a fresh clone on first use.
@@ -92,11 +107,12 @@ try {
 
 | Command | Checks |
 | --- | --- |
-| `npm test` | Workflow parsing, file and Linear reads, workspaces, scheduling, stdio, CLI and HTTP contracts |
+| `npm test` | Workflow parsing, tracker reads, workspace locks, crash recovery, scheduling, stdio, CLI and HTTP contracts |
 | `npm run typecheck` | Strict TypeScript definitions |
 | `npm run format:check` | Source and test formatting |
 | `npm run test:package` | Clean archive install, typed consumer, CLI, dashboard and offline demo |
 | `npm run test:protocol` | Two turns through the installed app server with a temporary home and loopback response fixture |
+| `npm run test:github` | Offline GitHub Issues, Projects and pull request checks using a loopback fixture |
 | `npm run test:linear` | Optional, read-only check of the selected Linear project |
 
 Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

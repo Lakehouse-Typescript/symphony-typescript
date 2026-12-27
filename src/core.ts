@@ -32,7 +32,20 @@ export interface Blocker {
   identifier: string | null
   state: string | null
 }
+export interface Review {
+  summary: string
+  pull_request: {
+    number: number
+    url: string
+    sha: string
+    branch: string
+    review: string | null
+    checks: string | null
+    draft: boolean
+  } | null
+}
 export interface Issue {
+  review?: Review
   id: string
   identifier: string
   title: string

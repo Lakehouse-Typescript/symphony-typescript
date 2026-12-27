@@ -83,8 +83,11 @@ export function resolveWorkflow(
   const path = resolve(file)
   const tracker = section(raw, 'tracker')
   const kind = tracker.kind
-  if (kind !== 'linear' && kind !== 'file') {
-    throw new SymphonyError('unsupported_tracker_kind', 'Choose tracker.kind linear or file')
+  if (kind !== 'linear' && kind !== 'file' && kind !== 'github' && kind !== 'github_project') {
+    throw new SymphonyError(
+      'unsupported_tracker_kind',
+      'Choose tracker.kind file, linear, github or github_project',
+    )
   }
   const provider = { ...section(tracker, 'provider') }
   if (kind === 'linear') {
@@ -124,10 +127,14 @@ export function resolveWorkflow(
     tracker: {
       kind,
       provider,
-      activeStates: strings(tracker.active_states, ['Todo', 'In Progress'], 'tracker.active_states'),
+      activeStates: strings(
+        tracker.active_states,
+        kind === 'github' ? ['open'] : ['Todo', 'In Progress'],
+        'tracker.active_states',
+      ),
       terminalStates: strings(
         tracker.terminal_states,
-        ['Closed', 'Cancelled', 'Canceled', 'Duplicate', 'Done'],
+        kind === 'github' ? ['closed'] : ['Closed', 'Cancelled', 'Canceled', 'Duplicate', 'Done'],
         'tracker.terminal_states',
       ),
       requiredLabels: strings(tracker.required_labels, [], 'tracker.required_labels').map(normalize),

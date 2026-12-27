@@ -16,7 +16,8 @@ import {
 import { emptyTokens, type SessionEvent, type Tokens } from './session.js'
 import { lockRoot } from './lock.js'
 import { Journal } from './recovery.js'
-import { createTracker, normalizeIssue } from './tracker.js'
+import { createTracker } from './tracker.js'
+import { normalizeIssue } from './issue.js'
 import { parseWorkflow, readWorkflow, resolveWorkflow, type Workflow } from './workflow.js'
 import { Workspace, workspaceKey, workspacePath } from './workspace.js'
 import { runAttempt, type RunContext } from './worker.js'
@@ -149,6 +150,7 @@ export class Orchestrator {
   readonly #running = new Map<string, Track>()
   readonly #retries = new Map<string, Retry>()
   readonly #blocked = new Map<string, Blocked>()
+  readonly #reviews = new Map<string, Issue>()
   readonly #locks = new Map<string, () => void>()
   #journal?: Journal
   #storageError: string | null = null
@@ -246,6 +248,7 @@ export class Orchestrator {
       for (const entry of this.#retries.values()) clearTimeout(entry.timer)
       this.#retries.clear()
       this.#blocked.clear()
+      this.#reviews.clear()
       this.#history.clear()
       this.#log('info', 'tracker_scope_changed')
     }
@@ -388,6 +391,7 @@ export class Orchestrator {
     try {
       const candidates = await tracker.fetchIssuesByStates(workflow.tracker.activeStates, this.#life.signal)
       this.#lastPoll = now()
+      await this.#updateReviews(candidates)
       const pending = candidates.filter((i) => this.#available(i)).sort(compareIssues)
       // A long paginated read can leave early candidates stale. Recheck just the next batch.
       while (pending.length && !this.stopped && this.#running.size < workflow.concurrency) {
@@ -396,7 +400,9 @@ export class Orchestrator {
         if (!ids.length) continue
         const fresh = await tracker.fetchIssuesByIds(ids, this.#life.signal)
         for (const issue of fresh.sort(compareIssues)) {
-          if (ids.includes(issue.id) && this.#available(issue)) this.#launch(issue, null)
+          if (!ids.includes(issue.id)) continue
+          if (issue.review && !issue.dispatchable) this.#reviews.set(issue.id, issue)
+          if (this.#available(issue)) this.#launch(issue, null)
         }
       }
     } catch (error) {
@@ -406,6 +412,32 @@ export class Orchestrator {
       }
     }
   }
+  async #updateReviews(candidates: Issue[]) {
+    const { tracker, workflow } = this.#current
+    const visible = new Set(candidates.map((i) => i.id))
+    const removed = [...this.#reviews.keys()].filter((id) => !visible.has(id))
+    // Disappearing from the open list can mean a merge, a move, or lost visibility.
+    // Only a confirmed terminal state permits removal of the local work.
+    if (removed.length) {
+      const fresh = await tracker.fetchIssuesByIds(removed, this.#life.signal)
+      for (const issue of fresh) {
+        const previous = this.#reviews.get(issue.id)
+        if (!previous || this.stopped || !matches(workflow.tracker.terminalStates, issue.state)) continue
+        if (this.#blocked.has(issue.id) || this.#retries.has(issue.id)) continue
+        const run = this.#running.get(issue.id)
+        if (run && !run.stop) this.#cancel(run, 'terminal')
+        else {
+          if (run) await run.done
+          if (!this.stopped && !candidates.some((i) => i.identifier === previous.identifier))
+            await this.#clean(previous, workflow.root)
+        }
+      }
+    }
+    this.#reviews.clear()
+    for (const issue of candidates)
+      if (issue.review && !issue.dispatchable) this.#reviews.set(issue.id, issue)
+  }
+
   #slots(issue: Issue) {
     const workflow = this.#current.workflow
     if (this.#running.size >= workflow.concurrency) return false
@@ -549,6 +581,7 @@ export class Orchestrator {
       abort: new AbortController(),
       done: Promise.resolve(),
     }
+    this.#reviews.delete(issue.id)
     this.#running.set(issue.id, run)
     this.#log('info', 'dispatched', { ...issueFields(issue), attempt })
     const signal = run.abort.signal
@@ -723,6 +756,14 @@ export class Orchestrator {
     const running = entries.map(runningRow)
     const retrying = [...this.#retries.values()].sort((a, b) => a.due - b.due).map(retryRow)
     const blocked = [...this.#blocked.values()].map(blockedRow)
+    const reviewing = [...this.#reviews.values()]
+      .filter((i) => !this.#running.has(i.id) && !this.#blocked.has(i.id) && !this.#retries.has(i.id))
+      .map((i) => ({
+        ...issueFields(i),
+        title: i.title,
+        issue_url: i.url,
+        review: structuredClone(i.review),
+      }))
     const recent = [...this.#history.values()].reverse().map((row) => ({
       ...issueFields(row.issue),
       title: row.issue.title,
@@ -732,7 +773,13 @@ export class Orchestrator {
     }))
     return {
       generated_at: now(),
-      counts: { running: running.length, retrying: retrying.length, blocked: blocked.length },
+      counts: {
+        running: running.length,
+        retrying: retrying.length,
+        blocked: blocked.length,
+        reviewing: reviewing.length,
+      },
+      reviewing,
       blocked,
       running,
       retrying,
@@ -753,7 +800,11 @@ export class Orchestrator {
     const retry = [...this.#retries.values()].find((r) => r.issue.identifier === identifier)
     const past = [...this.#history.values()].reverse().find((r) => r.issue.identifier === identifier)
     const blocked = [...this.#blocked.values()].find((r) => r.issue.identifier === identifier)
-    const row = running ?? retry ?? blocked ?? past
+    const waiting = [...this.#reviews.values()].find((i) => i.identifier === identifier)
+    const review = waiting
+      ? { issue: waiting, original: waiting, root: this.#current.workflow.root, attempt: null }
+      : undefined
+    const row = running ?? retry ?? blocked ?? review ?? past
     if (!row) return undefined
     let path: string | null = null
     try {
@@ -765,14 +816,23 @@ export class Orchestrator {
       ...issueFields(row.issue),
       title: row.issue.title,
       issue_url: row.issue.url,
-      status: running ? 'running' : retry ? 'retrying' : blocked ? 'blocked' : past?.status,
+      status: running
+        ? 'running'
+        : retry
+          ? 'retrying'
+          : blocked
+            ? 'blocked'
+            : review
+              ? 'reviewing'
+              : past?.status,
+      review: structuredClone(row.issue.review ?? null),
       blocked: blocked ? blockedRow(blocked) : null,
       workspace: { path },
       attempts: { current_retry_attempt: row.attempt },
       running: running ? runningRow(running) : null,
       retry: retry ? retryRow(retry) : null,
       recent_events: structuredClone(running?.events ?? past?.events ?? []),
-      last_error: retry?.error ?? past?.error ?? null,
+      last_error: running || review ? null : (retry?.error ?? past?.error ?? null),
     }
   }
 

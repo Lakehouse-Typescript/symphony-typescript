@@ -2,6 +2,7 @@ export {
   SymphonyError,
   stderrLog,
   type Issue,
+  type Review,
   type Blocker,
   type Log,
   type Tracker,
@@ -16,7 +17,8 @@ export {
   type Workflow,
   type WorkflowDefinition,
 } from './workflow.js'
-export { createTracker, normalizeIssue } from './tracker.js'
+export { createTracker } from './tracker.js'
+export { normalizeIssue } from './issue.js'
 export { workspaceKey, workspacePath, validateWorkspace, Workspace } from './workspace.js'
 export { Orchestrator, compareIssues, eligible, retryDelay, type OrchestratorOptions } from './scheduler.js'
 export { runAttempt, type RunContext } from './worker.js'

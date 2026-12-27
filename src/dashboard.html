@@ -230,6 +230,8 @@
       }
       .tabs {
         display: flex;
+        flex-wrap: wrap;
+        max-width: 100%;
         background: #f0f3f3;
         padding: 3px;
         border-radius: 9px;
@@ -286,6 +288,8 @@
       .item:last-child {
         border-bottom: 0;
       }
+      .item b,
+      .item small,
       .item span {
         min-width: 0;
         overflow-wrap: anywhere;
@@ -549,7 +553,8 @@
             <div class="tabs">
               <button id="active" aria-pressed="true">Running</button
               ><button id="waiting" aria-pressed="false">Retrying</button
-              ><button id="paused" aria-pressed="false">Blocked</button>
+              ><button id="paused" aria-pressed="false">Blocked</button
+              ><button id="review" aria-pressed="false" hidden>Review</button>
             </div>
           </div>
           <div id="queue"></div>
@@ -609,6 +614,16 @@
           const b = add(queue, 'button', '', 'item')
           b.onclick = () => openDetail(r.issue_identifier)
           add(b, 'b', r.issue_identifier)
+          if (tab === 'reviewing') {
+            const pr = r.review.pull_request
+            add(b, 'span', r.review.summary, 'status pending')
+            add(b, 'span', r.title)
+            if (pr) {
+              add(b, 'small', 'PR #' + pr.number, 'right')
+              add(b, 'small', pr.branch + ' · ' + pr.sha.slice(0, 8))
+            }
+            continue
+          }
           if (r.blocked_at) {
             add(b, 'span', 'Needs input', 'status pending')
             add(b, 'span', r.title)
@@ -634,7 +649,9 @@
           add(b, 'small', r.due_at ? r.error || 'Continuation' : pretty(r.last_event))
           if (!r.due_at) add(b, 'small', r.turn_count + ' turns', 'right')
         }
-        if (!queue.children.length && tab === 'blocked')
+        if (!queue.children.length && tab === 'reviewing')
+          empty(queue, 'Review queue is clear', 'Linked pull requests will appear here.')
+        else if (!queue.children.length && tab === 'blocked')
           empty(queue, 'All clear', 'Tasks that need your input will appear here.')
         else if (!queue.children.length)
           empty(
@@ -675,6 +692,29 @@
             link.href = row.issue_url
             link.target = '_blank'
             link.rel = 'noopener noreferrer'
+          }
+          if (row.review) {
+            const section = add(box, 'section', '')
+            add(section, 'strong', row.review.summary)
+            const pr = row.review.pull_request
+            if (pr) {
+              if (/^https?:\/\//i.test(pr.url)) {
+                const link = add(section, 'a', 'Pull request #' + pr.number + ' ↗')
+                link.href = pr.url
+                link.target = '_blank'
+                link.rel = 'noopener noreferrer'
+              }
+              add(section, 'p', pr.branch + ' · ' + pr.sha.slice(0, 8))
+              add(
+                section,
+                'p',
+                'Checks · ' +
+                  pretty(pr.checks?.toLowerCase() || 'unreported') +
+                  '   /   Review · ' +
+                  pretty(pr.review?.toLowerCase() || 'pending'),
+                'muted',
+              )
+            }
           }
           if (row.blocked) {
             const handoff = add(box, 'section', '', 'handoff')
@@ -726,11 +766,13 @@
         el('active').setAttribute('aria-pressed', String(tab === 'running'))
         el('waiting').setAttribute('aria-pressed', String(tab === 'retrying'))
         el('paused').setAttribute('aria-pressed', String(tab === 'blocked'))
+        el('review').setAttribute('aria-pressed', String(tab === 'reviewing'))
         draw()
       }
       el('active').onclick = () => switchTab('running')
       el('waiting').onclick = () => switchTab('retrying')
       el('paused').onclick = () => switchTab('blocked')
+      el('review').onclick = () => switchTab('reviewing')
       async function update() {
         if (busy) return
         busy = true
@@ -740,6 +782,8 @@
           put('running', state.counts.running)
           put('capacity', 'Of ' + state.concurrency + ' available slots')
           put('retrying', state.counts.retrying)
+          el('review').hidden = !state.counts.reviewing && tab !== 'reviewing'
+          put('review', 'Review (' + state.counts.reviewing + ')')
           put('paused', state.counts.blocked ? 'Blocked (' + state.counts.blocked + ')' : 'Blocked')
           el('paused').classList.toggle('attention', state.counts.blocked > 0)
           put('next', state.retrying.length ? 'Next at ' + time(state.retrying[0].due_at) : 'Queue clear')
