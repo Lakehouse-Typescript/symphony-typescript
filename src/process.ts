@@ -1,5 +1,7 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
+import { dirname } from 'node:path'
+import { inheritedLock } from './lock.js'
 import type { Tracker } from './core.js'
 
 export function startProcess(command: string, cwd: string, tracker: Tracker) {
@@ -8,6 +10,14 @@ export function startProcess(command: string, cwd: string, tracker: Tracker) {
     'LINEAR_API_KEY',
     'LINEAR_ACCESS_TOKEN',
     'LINEAR_TOKEN',
+    'GITHUB_TOKEN',
+    'GH_TOKEN',
+    'GITHUB_PAT',
+    'GH_ENTERPRISE_TOKEN',
+    'GITHUB_ENTERPRISE_TOKEN',
+    'GITLAB_TOKEN',
+    'GITLAB_ACCESS_TOKEN',
+    'GL_TOKEN',
     ...tracker.secretEnvironmentNames,
   ])
   for (const name of names) delete env[name]
@@ -17,8 +27,8 @@ export function startProcess(command: string, cwd: string, tracker: Tracker) {
     cwd,
     env,
     detached: true,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  })
+    stdio: ['pipe', 'pipe', 'pipe', ...inheritedLock(dirname(cwd))],
+  }) as ChildProcessWithoutNullStreams
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {

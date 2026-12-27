@@ -362,6 +362,34 @@
       #close {
         padding: 5px 10px;
       }
+      .head {
+        flex-wrap: wrap;
+      }
+      .tabs button {
+        white-space: nowrap;
+      }
+      #paused.attention {
+        color: var(--amber);
+      }
+      .handoff {
+        background: #fdf7eb;
+        padding: 16px;
+        border-radius: 10px;
+      }
+      .handoff p {
+        font-size: 14px;
+        line-height: 1.45;
+      }
+      .handoff button {
+        justify-self: start;
+        margin-top: 4px;
+        background: var(--teal);
+        color: white;
+        border-color: var(--teal);
+      }
+      .handoff [role='alert'] {
+        color: var(--amber);
+      }
       @media (max-width: 850px) {
         .grid {
           grid-template-columns: 1fr;
@@ -520,7 +548,8 @@
             <h2>Work queue</h2>
             <div class="tabs">
               <button id="active" aria-pressed="true">Running</button
-              ><button id="waiting" aria-pressed="false">Retrying</button>
+              ><button id="waiting" aria-pressed="false">Retrying</button
+              ><button id="paused" aria-pressed="false">Blocked</button>
             </div>
           </div>
           <div id="queue"></div>
@@ -580,6 +609,13 @@
           const b = add(queue, 'button', '', 'item')
           b.onclick = () => openDetail(r.issue_identifier)
           add(b, 'b', r.issue_identifier)
+          if (r.blocked_at) {
+            add(b, 'span', 'Needs input', 'status pending')
+            add(b, 'span', r.title)
+            add(b, 'small', time(r.blocked_at), 'right')
+            add(b, 'small', 'Review and resume')
+            continue
+          }
           add(
             b,
             'span',
@@ -598,7 +634,9 @@
           add(b, 'small', r.due_at ? r.error || 'Continuation' : pretty(r.last_event))
           if (!r.due_at) add(b, 'small', r.turn_count + ' turns', 'right')
         }
-        if (!queue.children.length)
+        if (!queue.children.length && tab === 'blocked')
+          empty(queue, 'All clear', 'Tasks that need your input will appear here.')
+        else if (!queue.children.length)
           empty(
             queue,
             tab === 'running' ? 'No active runs' : 'Retry queue is clear',
@@ -617,7 +655,7 @@
       }
       async function get(path, options) {
         const res = await fetch('/api/v1/' + path, options)
-        if (!res.ok) throw Error(String(res.status))
+        if (!res.ok) throw Error((await res.json()).error.message)
         return res.json()
       }
       async function openDetail(key) {
@@ -638,7 +676,34 @@
             link.target = '_blank'
             link.rel = 'noopener noreferrer'
           }
-          if (row.last_error) add(box, 'p', row.last_error)
+          if (row.blocked) {
+            const handoff = add(box, 'section', '', 'handoff')
+            add(handoff, 'strong', 'Operator input required')
+            const question = row.recent_events.find((e) => e.event === 'input_requested')?.message
+            if (question) add(handoff, 'p', question)
+            add(
+              handoff,
+              'p',
+              'Add your instructions to the task or workspace, then start a fresh attempt here.',
+            )
+            const resume = add(handoff, 'button', 'Resume task')
+            const error = add(handoff, 'p', '')
+            error.setAttribute('role', 'alert')
+            resume.onclick = async () => {
+              resume.disabled = true
+              try {
+                await get(encodeURIComponent(key) + '/resume', { method: 'POST' })
+                if (selected === key) {
+                  el('details').close()
+                  switchTab('running')
+                }
+                await update()
+              } catch (e) {
+                error.textContent = e.message
+                resume.disabled = false
+              }
+            }
+          } else if (row.last_error) add(box, 'p', row.last_error)
           if (row.running)
             add(
               box,
@@ -660,10 +725,12 @@
         tab = next
         el('active').setAttribute('aria-pressed', String(tab === 'running'))
         el('waiting').setAttribute('aria-pressed', String(tab === 'retrying'))
+        el('paused').setAttribute('aria-pressed', String(tab === 'blocked'))
         draw()
       }
       el('active').onclick = () => switchTab('running')
       el('waiting').onclick = () => switchTab('retrying')
+      el('paused').onclick = () => switchTab('blocked')
       async function update() {
         if (busy) return
         busy = true
@@ -673,6 +740,8 @@
           put('running', state.counts.running)
           put('capacity', 'Of ' + state.concurrency + ' available slots')
           put('retrying', state.counts.retrying)
+          put('paused', state.counts.blocked ? 'Blocked (' + state.counts.blocked + ')' : 'Blocked')
+          el('paused').classList.toggle('attention', state.counts.blocked > 0)
           put('next', state.retrying.length ? 'Next at ' + time(state.retrying[0].due_at) : 'Queue clear')
           put('tokens', fmt(totals.total_tokens))
           put('breakdown', fmt(totals.input_tokens) + ' in · ' + fmt(totals.output_tokens) + ' out')
@@ -684,7 +753,9 @@
           el('notice').hidden = !state.last_error
           put(
             'subtitle',
-            (state.tracker === 'file' ? 'Local file' : 'Linear') +
+            ({ file: 'Local file', linear: 'Linear', github: 'GitHub', github_project: 'GitHub Projects' }[
+              state.tracker
+            ] || state.tracker) +
               ' · Polling every ' +
               state.poll_interval_ms / 1000 +
               's',

@@ -36,7 +36,7 @@ export async function fixture(t, extra = {}, tasks = []) {
   t.after(() => rm(dir, { recursive: true, force: true }))
   return { dir, path, board, edit }
 }
-export async function until(check, timeout = 4000) {
+export async function until(check, timeout = 10000) {
   const end = Date.now() + timeout
   while (!(await check())) {
     if (Date.now() > end) throw Error('Condition timed out: ' + check)

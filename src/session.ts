@@ -212,6 +212,11 @@ export class Session {
         'turn/approval_required',
       ].includes(method)
     ) {
+      const questions = Array.isArray(params.questions)
+        ? params.questions.filter(object).map((q) => q.question)
+        : []
+      const question = [params.message, ...questions].filter(nonblank).join(' ').slice(0, 1000)
+      this.emit('input_requested', question)
       throw new SymphonyError('turn_input_required', 'This turn requires operator input')
     }
     if (frame.id !== undefined) {

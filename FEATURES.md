@@ -26,7 +26,7 @@ The CLI accepts `symphony [path] [--check] [--port PORT]`. The default path is `
 | `stall_timeout_ms` | 300,000 ms of event inactivity, checked during reconciliation. Set to zero or below to disable this check. |
 | `server.port` | The listener is opt-in. Port 0 selects a free port, positive ports select a fixed port, and the CLI takes precedence. Restart to change the listener. |
 
-The scheduler watches the workflow and reads it again before polls and retries. A valid edit changes scheduling, tracker reads and future attempts. A session keeps its original settings, tools and credentials through teardown. A tracker scope change retires the old claims and pending retries. Invalid edits produce a visible error and pause dispatch while reconciliation uses the latest valid configuration. Save a valid workflow to resume.
+The scheduler watches the workflow and reads it again before polls and retries. A valid edit changes scheduling, tracker reads and future attempts. A session keeps its original settings, tools and credentials through teardown. A change of tracker scope or workspace root stops active attempts and loads the reservations for the new scope. The previous root stays locked through final hooks. Invalid edits produce a visible error and pause dispatch while reconciliation uses the latest valid configuration. Save a valid workflow to resume.
 
 The prompt uses strict Liquid with `issue` and `attempt` in scope. The first attempt has a null value and subsequent attempts start at one. A blank body uses the task identifier, title and description. Template errors affect the current attempt. Every successful turn triggers a tracker refresh. A continuing thread receives concise guidance with its existing history.
 
@@ -60,11 +60,15 @@ When enabled, `linear_graphql` accepts an object with a nonblank `query` string 
 
 A poll reconciles active runs, then orders eligible candidates and rechecks their IDs before launch. Each ID has a single running or queued claim. The scheduler reserves the directory through process shutdown and final hooks. A missing, inactive or unroutable task releases its claim and retains its files. A failed refresh keeps current work alive. A terminal task triggers cleanup during the startup sweep, active reconciliation or retry refresh.
 
-A clean session exit queues a continuation check after one second. Failures use 10 seconds, 20 seconds, 40 seconds and so on up to the configured cap. Retry checks read the specific ID and reapply state, labels, dispatchability and capacity. Timers, metrics and session history live in memory. Restart recovery uses the current tracker and existing workspaces.
+A clean session exit queues a continuation check after one second. Failures use 10 seconds, 20 seconds, 40 seconds and so on up to the configured cap. Retry checks read the specific ID and reapply state, labels, dispatchability and capacity. The scheduler holds an exclusive Linux `flock` on `.symphony+lock` in the workspace root from the first poll through teardown. A running hook or app server inherits the lock so it can finish safely after a scheduler crash. Use a dedicated root on a local filesystem for each service. A second service using that root reports `workspace_busy` before cleanup or dispatch.
+
+Each tracker scope has an owner-only `.symphony+<scope digest>.json` file. Atomic replacement records the task ID and identifier, attempt, status and timestamp. A restart restores retry deadlines and paused work. An interrupted run starts a fresh attempt after an ID refresh, using the existing workspace. Make external actions idempotent so a repeated attempt can pick up safely. Metrics, prompts and recent session events stay in memory.
+
+A request for input or elicitation pauses the task and frees its slot after teardown. The dashboard shows the question during the current service lifetime. Add the answer to task context or the workspace, then choose **Resume task** or run `symphony --resume LOCAL-1 --port 4000`. Resuming checks eligibility and capacity and starts a fresh attempt with the configured permissions. Terminal tasks release their reservations and trigger cleanup.
 
 ## Trust and workspaces
 
-Use a dedicated OS account, a private workspace root for each project and trusted workflow files. Shell commands and hooks run with host privileges. Treat incoming task text and repository contents as external input. The host strips `LINEAR_API_KEY`, `LINEAR_ACCESS_TOKEN`, `LINEAR_TOKEN` and custom credential variable names seen during this process from hooks and worker launches. Keep credentials in host-side secret references and keep the child environment minimal.
+Use a dedicated OS account, a private workspace root for each project and trusted workflow files. Shell commands and hooks run with host privileges. Treat incoming task text and repository contents as external input. The host strips common Linear, GitHub and GitLab authentication variables and custom credential variable names seen during this process from hooks and worker launches. Keep credentials in host-side secret references and keep the child environment minimal.
 
 Workspace names retain ASCII letters, digits, periods, underscores and hyphens. Each replaced character becomes an underscore and triggers an 80-bit suffix derived from the original identifier. Paths must be canonical direct child directories. Files, dot traversal and symlinks fail validation. A fresh directory uses owner-only permissions.
 
@@ -77,7 +81,7 @@ Workspace names retain ASCII letters, digits, periods, underscores and hyphens. 
 
 ## Status and errors
 
-Structured key-value logs go to stderr. They identify the task, session, outcome and concise error category. The optional loopback server exposes the dashboard at `/`, a snapshot at `GET /api/v1/state`, per-task events at `GET /api/v1/<encoded identifier>` and immediate polling through `POST /api/v1/refresh`. Refresh returns 202. Unknown tasks return 404, unsupported methods return 405, and an unavailable scheduler returns 503. Treat access to the local machine as access to this unauthenticated status surface.
+Structured key-value logs go to stderr. They identify the task, session, outcome and concise error category. The optional loopback server exposes the dashboard at `/`, a snapshot at `GET /api/v1/state`, per-task events at `GET /api/v1/<encoded identifier>` and immediate polling through `POST /api/v1/refresh`. Use `POST /api/v1/<encoded identifier>/resume` to start a fresh attempt for a blocked task. Refresh and successful resumes return 202. A missing block returns 404, an inactive task or busy slot returns 409, and a failed eligibility check returns 503. Unknown tasks return 404, unsupported methods return 405, and an unavailable scheduler returns 503. Treat access to the local machine as access to this unauthenticated status surface.
 
 Aggregate token counters use changes in cumulative thread totals. Runtime adds elapsed time across simultaneous and finished attempts. The service keeps up to 24 events per task and the latest attempt for 100 finished tasks. The summary shows the 15 most recent tasks.
 
@@ -91,6 +95,8 @@ Public `SymphonyError` instances provide a stable `category` and a readable `mes
 | `tracker_request`, `tracker_status`, `tracker_rate_limited` | File or transport failure, unexpected HTTP status, or provider rate limit. |
 | `tracker_response`, `tracker_pagination` | Check the provider payload, required fields and cursor sequence. |
 | `template_parse_error`, `template_render_error` | Check Liquid syntax, fields and filter names. |
+| `workspace_busy`, `workspace_lock_failed` | Check for another service or a surviving process, then verify flock support. |
+| `recovery_invalid`, `recovery_write_failed` | Check the recovery file, permissions and free disk space. Preserve a copy and restore a valid file before restarting. |
 | `invalid_workspace_cwd`, `hook_failed`, `hook_timeout` | Check directory ownership, setup scripts and hook duration. |
 | `response_timeout`, `turn_timeout`, `port_exit`, `response_error` | Inspect app-server startup, transport and policies. |
 | `turn_failed`, `turn_cancelled`, `turn_input_required` | Review task context, execution permissions and handoff instructions. |

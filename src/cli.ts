@@ -8,6 +8,7 @@ import { integer } from './workflow.js'
 const help = [
   'Usage: symphony [WORKFLOW.md] [--port PORT] [--check]',
   '',
+  '  --resume ID   Resume a blocked task on a running service with --port PORT',
   '  --check       Validate workflow and tracker configuration, then exit',
   '  --port PORT   Serve the local dashboard on 127.0.0.1 (0 selects a free port)',
   '  -h, --help    Show this help',
@@ -23,6 +24,7 @@ async function main() {
       allowPositionals: true,
       options: {
         port: { type: 'string' },
+        resume: { type: 'string' },
         check: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -36,6 +38,26 @@ async function main() {
     return
   }
   if (positionals.length > 1) throw new SymphonyError('invalid_arguments', help)
+  if (values.resume !== undefined) {
+    if (!values.resume.trim() || values.check || positionals.length || !values.port)
+      throw new SymphonyError('invalid_arguments', 'Use symphony --resume ID --port PORT')
+    const port = integer(values.port, 1, '--port', 65535)
+    const path = '/api/v1/' + encodeURIComponent(values.resume) + '/resume'
+    const res = await fetch('http://127.0.0.1:' + port + path, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(35_000),
+    }).catch(() => {
+      throw new SymphonyError('resume_failed', 'Check the local dashboard port')
+    })
+    if (res.status !== 202)
+      throw new SymphonyError(
+        'resume_failed',
+        'Check task status and available capacity (HTTP ' + res.status + ')',
+      )
+    log('info', 'resumed', { issue_identifier: values.resume })
+    return
+  }
   const runtime = await Orchestrator.create(positionals[0])
   const port = values.port === undefined ? runtime.port : integer(values.port, 0, '--port', 65535)
   if (values.check) {

@@ -2,7 +2,7 @@
 
 Run a repository workflow for each eligible task in Linear or a local JSON file. Each task gets a reusable directory, a session with its own thread, and a place in a shared queue. The command line and TypeScript library use the same scheduler.
 
-This implementation follows the [Symphony service specification](https://github.com/openai/symphony/blob/main/SPEC.md). It targets trusted Linux environments with Bash and Node.js 22.15 or newer.
+This implementation follows the [Symphony service specification](https://github.com/openai/symphony/blob/main/SPEC.md). It targets trusted Linux environments with Bash, `flock` from util-linux and Node.js 22.15 or newer.
 
 ## Try it locally
 
@@ -46,6 +46,16 @@ For real tasks, install and authenticate a compatible [stdio app server](https:/
 
 Change the state to `Review` to stop work and keep the directory for inspection. While a task stays eligible, Symphony continues it across turns and sessions. The turn cap applies per session. A terminal state such as `Done` triggers directory removal during active reconciliation, a pending retry, or the startup sweep. Save work you want to keep before moving a task to a terminal state.
 
+## Resume a task
+
+When a run needs input, open **Blocked** on the dashboard and select the task. Add the missing context to the task or its workspace, then choose **Resume task**. The CLI can also contact the running service.
+
+```sh
+npm start -- --resume LOCAL-1 --port 4000
+```
+
+Each service owns one workspace root. Use a separate root for each concurrent service. A private recovery file preserves blocked tasks, retry deadlines and interrupted attempts across restarts. The scheduler refreshes the task before starting a new session in the existing directory.
+
 ## Run with Linear
 
 Use [the Linear workflow](examples/WORKFLOW.md) with a dedicated test project and a repository you trust. Set `LINEAR_API_KEY` through your shell's secret manager. Set `LINEAR_PROJECT_SLUG` to the project's slug ID and `SOURCE_REPO_URL` to the clone URL. The workflow selects tasks with the `symphony` label and runs a fresh clone on first use.
@@ -76,7 +86,7 @@ try {
 }
 ```
 
-`Orchestrator.create` accepts optional `log`, `worker`, `env` and `trackerFactory` settings. The environment option supplies workflow and tracker references. Shell processes inherit the host environment with tracker credentials removed. Embedders can use `tick()` for a single cycle, `requestRefresh()` for a queued poll, and `detail(identifier)` for a task's recent events. Call `stop()` to release timers, child processes and watchers.
+`Orchestrator.create` accepts optional `log`, `worker`, `env` and `trackerFactory` settings. The environment option supplies workflow and tracker references. Shell processes inherit the host environment with tracker credentials removed. Embedders can use `tick()` for a single cycle, `requestRefresh()` for a queued poll, `detail(identifier)` for recent events, and `resume(identifier)` for a blocked task. Call `stop()` to release timers, child processes and watchers.
 
 ## Local verification
 

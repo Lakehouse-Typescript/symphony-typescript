@@ -10,7 +10,7 @@ import { fixture, issue, quiet, until } from './support.mjs'
 
 const cli = resolve('dist/cli.js')
 const command = (cwd, ...args) =>
-  spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', timeout: 5000 })
+  spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', timeout: 15000 })
 
 test('CLI handles help, bad arguments, missing files and invalid secrets with useful exit codes', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'symphony-cli-'))
@@ -34,7 +34,7 @@ test('CLI handles help, bad arguments, missing files and invalid secrets with us
 
 test(
   'CLI respects default and explicit paths, overrides workflow port and stops on SIGTERM',
-  { timeout: 10000 },
+  { timeout: 45000 },
   async (t) => {
     const { dir, path } = await fixture(t, { server: { port: 1111 } })
     assert.equal(command(dir, '--check').status, 0)

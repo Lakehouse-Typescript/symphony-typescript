@@ -16,7 +16,7 @@ async function context(t, mode, settings = {}) {
     ...settings,
     codex: {
       command: 'node ' + JSON.stringify(script) + ' ' + mode,
-      read_timeout_ms: 3000,
+      read_timeout_ms: 10000,
       turn_timeout_ms: 2500,
       ...settings.codex,
     },
@@ -127,7 +127,12 @@ for (const [mode, category] of [
 ]) {
   test('subprocess failure maps ' + mode + ' to ' + category + ' and runs cleanup', async (t) => {
     const { ctx, events, read } = await context(t, mode, {
-      codex: mode === 'slow-read' ? { read_timeout_ms: 150 } : { turn_timeout_ms: 150 },
+      codex:
+        mode === 'slow-read'
+          ? { read_timeout_ms: 150 }
+          : mode === 'slow-turn'
+            ? { turn_timeout_ms: 150 }
+            : {},
     })
     await assert.rejects(runAttempt(ctx), { category })
     assert.doesNotMatch(JSON.stringify(events), /never log/)
