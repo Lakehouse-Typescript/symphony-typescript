@@ -836,6 +836,11 @@ export class Orchestrator {
     }
   }
 
+  /** Calls `stop()` at the end of an `await using` scope. */
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.stop()
+  }
+
   stop(): Promise<void> {
     if (this.#stopping) return this.#stopping
     this.#life.abort()

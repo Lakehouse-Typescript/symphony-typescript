@@ -116,3 +116,16 @@ try {
 | `npm run test:linear` | Optional, read-only check of the selected Linear project |
 
 Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+
+## Handle errors
+
+Import `SymphonyError` and `isSymphonyError` from
+`symphony-typescript/errors`. Use `isSymphonyError(error, 'invalid_workflow')` to narrow a caught value and its
+`category` in TypeScript. The guard checks the error class and the exact category.
+
+## Resource cleanup
+
+Use `await using` with `Orchestrator` to call `stop()` on scope exit.
+
+Keep the orchestrator in scope while polling. Scope exit stops the watcher and waits for
+shutdown.
