@@ -1,0 +1,92 @@
+# Symphony TypeScript
+
+Run a repository workflow for each eligible task in Linear or a local JSON file. Each task gets a reusable directory, a session with its own thread, and a place in a shared queue. The command line and TypeScript library use the same scheduler.
+
+This implementation follows the [Symphony service specification](https://github.com/openai/symphony/blob/main/SPEC.md). It targets trusted Linux environments with Bash and Node.js 22.15 or newer.
+
+## Try it locally
+
+From the source directory, install the locked dependencies and start the offline demo.
+
+```sh
+npm ci
+npm run demo
+```
+
+Open the loopback address printed in the terminal. Watch three simulated tasks share two slots, open a task to see its turns, and check the generated `RESULT.md` in its workspace. The demo uses a temporary directory and a local protocol fixture. Ctrl+C stops the service and removes the demo directory.
+
+For a quick check that exits on its own, run `npm run demo -- --once`. A successful run reports three workspaces, six turns and three handoffs.
+
+## Run your own tasks
+
+```sh
+npm run build
+npm start -- --check
+npm start -- --port 4000
+```
+
+Visit [the local dashboard](http://127.0.0.1:4000). The included [WORKFLOW.md](WORKFLOW.md) watches an initially empty [tasks.json](tasks.json) every five seconds. `--check` validates configuration and exits. An explicit workflow path selects a different file. Both `symphony` and `symphony-typescript` are available as installed CLI names.
+
+For real tasks, install and authenticate a compatible [stdio app server](https://github.com/openai/symphony/blob/main/SPEC.md#10-agent-runner-protocol-coding-agent-integration). Adding an eligible row starts work automatically and can consume paid usage. For example, save this array in the task file.
+
+```json
+[
+  {
+    "id": "sample-1",
+    "identifier": "LOCAL-1",
+    "title": "Write a quick start for the sample project",
+    "description": "Include a short example and record the checks you ran.",
+    "state": "Todo",
+    "dispatchable": true,
+    "priority": 2,
+    "labels": ["docs"]
+  }
+]
+```
+
+Change the state to `Review` to stop work and keep the directory for inspection. While a task stays eligible, Symphony continues it across turns and sessions. The turn cap applies per session. A terminal state such as `Done` triggers directory removal during active reconciliation, a pending retry, or the startup sweep. Save work you want to keep before moving a task to a terminal state.
+
+## Run with Linear
+
+Use [the Linear workflow](examples/WORKFLOW.md) with a dedicated test project and a repository you trust. Set `LINEAR_API_KEY` through your shell's secret manager. Set `LINEAR_PROJECT_SLUG` to the project's slug ID and `SOURCE_REPO_URL` to the clone URL. The workflow selects tasks with the `symphony` label and runs a fresh clone on first use.
+
+```sh
+npm start -- examples/WORKFLOW.md --check
+npm run test:linear
+npm start -- examples/WORKFLOW.md --port 4000
+```
+
+The smoke check reads active tasks and refreshes up to five by ID. The scheduler reads tracker state. Use the board to move work to review, or enable the optional GraphQL tool for a trusted workflow with its own handoff instructions. [Tracker profiles and operational settings](FEATURES.md) describe the permissions, defaults, and error categories.
+
+## Use the library
+
+```ts
+import { Orchestrator, serveStatus } from 'symphony-typescript'
+
+const service = await Orchestrator.create('./WORKFLOW.md')
+const dashboard = await serveStatus(service, 0)
+console.log(dashboard.url)
+
+try {
+  await service.start()
+  console.log(service.snapshot().counts)
+  await new Promise<void>((resolve) => process.once('SIGINT', resolve))
+} finally {
+  await Promise.all([service.stop(), dashboard.close()])
+}
+```
+
+`Orchestrator.create` accepts optional `log`, `worker`, `env` and `trackerFactory` settings. The environment option supplies workflow and tracker references. Shell processes inherit the host environment with tracker credentials removed. Embedders can use `tick()` for a single cycle, `requestRefresh()` for a queued poll, and `detail(identifier)` for a task's recent events. Call `stop()` to release timers, child processes and watchers.
+
+## Local verification
+
+| Command | Checks |
+| --- | --- |
+| `npm test` | Workflow parsing, file and Linear reads, workspaces, scheduling, stdio, CLI and HTTP contracts |
+| `npm run typecheck` | Strict TypeScript definitions |
+| `npm run format:check` | Source and test formatting |
+| `npm run test:package` | Clean archive install, typed consumer, CLI, dashboard and offline demo |
+| `npm run test:protocol` | Two turns through the installed app server with a temporary home and loopback response fixture |
+| `npm run test:linear` | Optional, read-only check of the selected Linear project |
+
+Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.

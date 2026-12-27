@@ -1,0 +1,596 @@
+import { watchFile, unwatchFile } from 'node:fs'
+import { resolve } from 'node:path'
+import {
+  SymphonyError,
+  issueFields,
+  matches,
+  normalize,
+  now,
+  reason,
+  safeLog,
+  type Fields,
+  type Issue,
+  type Log,
+  type Tracker,
+} from './core.js'
+import { emptyTokens, type SessionEvent, type Tokens } from './session.js'
+import { createTracker } from './tracker.js'
+import { parseWorkflow, readWorkflow, resolveWorkflow, type Workflow } from './workflow.js'
+import { Workspace, workspaceKey, workspacePath } from './workspace.js'
+import { runAttempt, type RunContext } from './worker.js'
+
+export function eligible(issue: Issue, config: Workflow['tracker']) {
+  return Boolean(
+    issue.id.trim() &&
+    issue.identifier.trim() &&
+    issue.title.trim() &&
+    issue.state.trim() &&
+    issue.dispatchable === true &&
+    matches(config.activeStates, issue.state) &&
+    !matches(config.terminalStates, issue.state) &&
+    config.requiredLabels.every((label) => label && matches(issue.labels, label)),
+  )
+}
+
+export function compareIssues(a: Issue, b: Issue): number {
+  const rank = (p: number | null) => (p && Number.isInteger(p) && p >= 1 && p <= 4 ? p : 5)
+  const created = (i: Issue) => (i.created_at ? Date.parse(i.created_at) : Infinity)
+  return (
+    rank(a.priority) - rank(b.priority) ||
+    created(a) - created(b) ||
+    (a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0)
+  )
+}
+
+export const retryDelay = (attempt: number, cap: number) => Math.min(10_000 * 2 ** (attempt - 1), cap)
+
+export interface OrchestratorOptions {
+  env?: NodeJS.ProcessEnv
+  log?: Log
+  worker?: (context: RunContext) => Promise<void>
+  trackerFactory?: (workflow: Workflow, env: NodeJS.ProcessEnv, log: Log) => Tracker
+}
+interface Binding {
+  workflow: Workflow
+  tracker: Tracker
+}
+interface Message {
+  at: string
+  event: string
+  message: string
+}
+interface Track {
+  issue: Issue
+  original: Issue
+  root: string
+  attempt: number | null
+  started: string
+  startedMs: number
+  lastMs: number
+  events: Message[]
+  tokens: Tokens
+  turns: number
+  sessionId: string | null
+  pid: number | undefined
+  abort: AbortController
+  stop?: 'shutdown' | 'terminal' | 'inactive' | 'stalled'
+  done: Promise<void>
+}
+interface Retry {
+  issue: Issue
+  original: Issue
+  root: string
+  attempt: number
+  error: string | null
+  due: number
+  timer: NodeJS.Timeout
+}
+
+function runningRow(run: Track) {
+  const last = run.events.at(-1)
+  return {
+    ...issueFields(run.issue),
+    issue_url: run.issue.url,
+    title: run.issue.title,
+    state: run.issue.state,
+    session_id: run.sessionId,
+    turn_count: run.turns,
+    started_at: run.started,
+    last_event: last?.event ?? null,
+    last_event_at: last?.at ?? null,
+    last_message: last?.message ?? '',
+    tokens: { ...run.tokens },
+    pid: run.pid ?? null,
+  }
+}
+function retryRow(entry: Retry) {
+  return {
+    ...issueFields(entry.issue),
+    title: entry.issue.title,
+    issue_url: entry.issue.url,
+    attempt: entry.attempt,
+    due_at: new Date(Date.now() + Math.max(0, entry.due - performance.now())).toISOString(),
+    error: entry.error,
+  }
+}
+
+function binding(source: string, path: string, options: OrchestratorOptions, log: Log): Binding {
+  const env = options.env ?? process.env
+  const workflow = resolveWorkflow(parseWorkflow(source), path, env)
+  return { workflow, tracker: (options.trackerFactory ?? createTracker)(workflow, env, log) }
+}
+
+export class Orchestrator {
+  readonly #log: Log
+  readonly #life = new AbortController()
+  readonly #running = new Map<string, Track>()
+  readonly #retries = new Map<string, Retry>()
+  readonly #history = new Map<
+    string,
+    {
+      issue: Issue
+      root: string
+      original: Issue
+      events: Message[]
+      status: string
+      error: string | null
+      attempt: number | null
+    }
+  >()
+  readonly #totals = emptyTokens()
+  #elapsed = 0
+  #limits: Fields | null = null
+  #lastPoll: string | null = null
+  #configError: string | null = null
+  #trackerError: string | null = null
+  #source: string
+  #current: Binding
+  #queue = Promise.resolve()
+  #started = false
+  #queued = false
+  #timer?: NodeJS.Timeout
+  readonly #secretNames = new Set<string>()
+  #stopping?: Promise<void>
+  private constructor(
+    readonly path: string,
+    source: string,
+    private readonly options: OrchestratorOptions,
+  ) {
+    this.#log = safeLog(options.log)
+    this.#source = source
+    this.#current = this.#bind(source)
+  }
+  #bind(source: string): Binding {
+    const { workflow, tracker } = binding(source, this.path, this.options, this.#log)
+    // Keep custom credential names private after key rotation or a switch to a different tracker.
+    const secrets = this.#secretNames
+    for (const name of tracker.secretEnvironmentNames) secrets.add(name)
+    return {
+      workflow,
+      tracker: {
+        scope: tracker.scope,
+        get secretEnvironmentNames() {
+          return [...secrets]
+        },
+        fetchIssuesByStates: tracker.fetchIssuesByStates.bind(tracker),
+        fetchIssuesByIds: tracker.fetchIssuesByIds.bind(tracker),
+        tools: tracker.tools,
+        executeTool: tracker.executeTool?.bind(tracker),
+      },
+    }
+  }
+  static async create(path = 'WORKFLOW.md', options: OrchestratorOptions = {}) {
+    const file = resolve(path)
+    return new Orchestrator(file, await readWorkflow(file), options)
+  }
+  get port() {
+    return this.#current.workflow.port
+  }
+  get stopped() {
+    return this.#life.signal.aborted
+  }
+
+  // Polls and retry refreshes share one queue. Workers hold their claims through teardown.
+  #enqueue(task: () => Promise<void>) {
+    const next = this.#queue.then(async () => {
+      if (!this.stopped) await task()
+    })
+    this.#queue = next.catch((error) => this.#log('error', 'scheduler_failed', { reason: reason(error) }))
+    return this.#queue
+  }
+  async start() {
+    if (this.#started || this.stopped)
+      throw new SymphonyError('lifecycle_error', 'Create a new orchestrator to start again')
+    this.#started = true
+    watchFile(this.path, { interval: 250 }, this.#changed)
+    await this.#enqueue(async () => {
+      const { workflow, tracker } = this.#current
+      try {
+        const old = await tracker.fetchIssuesByStates(workflow.tracker.terminalStates, this.#life.signal)
+        for (const issue of old) {
+          if (this.stopped) return
+          if (matches(workflow.tracker.terminalStates, issue.state)) await this.#clean(issue, workflow.root)
+        }
+      } catch (error) {
+        this.#log('warn', 'startup_cleanup_failed', { reason: reason(error) })
+      }
+    })
+    if (!this.stopped) await this.tick()
+  }
+  #changed = () => {
+    this.requestRefresh()
+  }
+
+  requestRefresh() {
+    const coalesced = this.#queued
+    if (!coalesced && !this.stopped) void this.tick()
+    return { queued: !this.stopped, coalesced, requested_at: now(), operations: ['poll', 'reconcile'] }
+  }
+  tick() {
+    if (this.#queued || this.stopped) return this.#queue
+    this.#queued = true
+    clearTimeout(this.#timer)
+    return this.#enqueue(async () => {
+      this.#queued = false
+      try {
+        await this.#poll()
+      } finally {
+        if (this.#started && !this.stopped && !this.#queued)
+          this.#timer = setTimeout(() => this.requestRefresh(), this.#current.workflow.pollMs)
+      }
+    })
+  }
+  async #reload() {
+    try {
+      const source = await readWorkflow(this.path)
+      if (source !== this.#source || this.#configError) {
+        const next = this.#bind(source)
+        if (
+          next.tracker.scope !== this.#current.tracker.scope ||
+          next.workflow.tracker.kind !== this.#current.workflow.tracker.kind
+        ) {
+          for (const run of this.#running.values()) {
+            if (run.stop === 'stalled') run.stop = 'inactive'
+            this.#cancel(run, 'inactive')
+          }
+          for (const entry of this.#retries.values()) clearTimeout(entry.timer)
+          this.#retries.clear()
+          this.#log('info', 'tracker_scope_changed')
+        }
+        this.#current = next
+        this.#source = source
+        this.#configError = null
+        this.#log('info', 'workflow_reloaded', {
+          interval_ms: next.workflow.pollMs,
+          concurrency: next.workflow.concurrency,
+        })
+      }
+      return true
+    } catch (error) {
+      this.#configError = reason(error)
+      this.#log('error', 'workflow_reload_failed', { reason: this.#configError })
+      return false
+    }
+  }
+  async #poll() {
+    const valid = await this.#reload()
+    this.#trackerError = null
+    await this.#reconcile()
+    if (!valid || this.stopped) return
+    const { workflow, tracker } = this.#current
+    try {
+      const candidates = await tracker.fetchIssuesByStates(workflow.tracker.activeStates, this.#life.signal)
+      this.#lastPoll = now()
+      const pending = candidates.filter((i) => this.#available(i)).sort(compareIssues)
+      // A long paginated read can leave early candidates stale. Recheck just the next batch.
+      while (pending.length && !this.stopped && this.#running.size < workflow.concurrency) {
+        const batch = pending.splice(0, Math.min(50, workflow.concurrency - this.#running.size))
+        const ids = batch.filter((i) => this.#available(i)).map((i) => i.id)
+        if (!ids.length) continue
+        const fresh = await tracker.fetchIssuesByIds(ids, this.#life.signal)
+        for (const issue of fresh.sort(compareIssues)) {
+          if (ids.includes(issue.id) && this.#available(issue)) this.#launch(issue, null)
+        }
+      }
+    } catch (error) {
+      if (!this.stopped) {
+        this.#trackerError = reason(error)
+        this.#log('error', 'poll_failed', { reason: this.#trackerError })
+      }
+    }
+  }
+  #slots(issue: Issue) {
+    const workflow = this.#current.workflow
+    if (this.#running.size >= workflow.concurrency) return false
+    // A new board can reuse the previous board's identifiers before its last hooks finish.
+    let key: string
+    try {
+      key = workspaceKey(issue.identifier)
+    } catch {
+      return false
+    }
+    for (const run of this.#running.values()) {
+      if (run.root === workflow.root && workspaceKey(run.original.identifier) === key) return false
+    }
+    const state = normalize(issue.state)
+    const cap = workflow.byState.get(state)
+    if (!cap) return true
+    let count = 0
+    for (const run of this.#running.values()) if (normalize(run.issue.state) === state) count++
+    return count < cap
+  }
+  #available(issue: Issue) {
+    return (
+      !this.stopped &&
+      !this.#running.has(issue.id) &&
+      !this.#retries.has(issue.id) &&
+      eligible(issue, this.#current.workflow.tracker) &&
+      this.#slots(issue)
+    )
+  }
+  async #clean(issue: Issue, root: string) {
+    const { workflow, tracker } = this.#current
+    try {
+      await new Workspace(issue, { ...workflow, root }, tracker, this.#log).remove()
+    } catch (error) {
+      this.#log('warn', 'workspace_cleanup_failed', { ...issueFields(issue), reason: reason(error) })
+    }
+  }
+
+  #cancel(run: Track, stop: NonNullable<Track['stop']>) {
+    if (run.stop) return
+    run.stop = stop
+    run.abort.abort(new SymphonyError(stop, 'Run stopped by scheduler'))
+    this.#log('info', 'stop_requested', {
+      ...issueFields(run.issue),
+      session_id: run.sessionId,
+      reason: stop,
+    })
+  }
+  async #reconcile() {
+    const { tracker, workflow } = this.#current
+    const active: Track[] = []
+    for (const run of this.#running.values()) {
+      const timeout = workflow.runner.stallMs
+      if (timeout > 0 && performance.now() - run.lastMs > timeout) this.#cancel(run, 'stalled')
+      if (!run.stop) active.push(run)
+    }
+    if (!active.length || this.stopped) return
+    try {
+      const issues = await tracker.fetchIssuesByIds(
+        active.map((r) => r.issue.id),
+        this.#life.signal,
+      )
+      const refreshed = new Map(issues.map((i) => [i.id, i]))
+      for (const run of active) {
+        if (this.#running.get(run.issue.id) !== run || run.stop) continue
+        const issue = refreshed.get(run.issue.id)
+        if (issue && matches(workflow.tracker.terminalStates, issue.state)) this.#cancel(run, 'terminal')
+        else if (!issue || !eligible(issue, workflow.tracker) || issue.identifier !== run.original.identifier)
+          this.#cancel(run, 'inactive')
+        else run.issue = issue
+      }
+    } catch (error) {
+      this.#trackerError = reason(error)
+      this.#log('warn', 'reconcile_failed', { reason: this.#trackerError })
+    }
+  }
+  #launch(issue: Issue, attempt: number | null) {
+    if (!this.#available(issue)) return
+    const { workflow, tracker } = this.#current
+    const start = performance.now()
+    const run: Track = {
+      issue,
+      original: issue,
+      attempt,
+      root: workflow.root,
+      started: now(),
+      startedMs: start,
+      lastMs: start,
+      events: [],
+      tokens: emptyTokens(),
+      turns: 0,
+      sessionId: null,
+      pid: undefined,
+      abort: new AbortController(),
+      done: Promise.resolve(),
+    }
+    this.#running.set(issue.id, run)
+    this.#log('info', 'dispatched', { ...issueFields(issue), attempt })
+    const signal = run.abort.signal
+    const context: RunContext = {
+      issue,
+      attempt,
+      workflow,
+      tracker,
+      log: this.#log,
+      signal,
+      onEvent: (event) => this.#observe(run, event),
+      refresh: async () => {
+        signal.throwIfAborted()
+        const live = this.#current
+        const issues = await live.tracker.fetchIssuesByIds([issue.id], signal)
+        signal.throwIfAborted()
+        const next = issues.find((i) => i.id === issue.id)
+        if (!next || next.identifier !== issue.identifier || !eligible(next, this.#current.workflow.tracker))
+          return undefined
+        run.issue = next
+        return next
+      },
+    }
+    const worker = this.options.worker ?? runAttempt
+    run.done = Promise.resolve()
+      .then(() => worker(context))
+      .then(
+        () => this.#finish(run, null),
+        (error) => this.#finish(run, reason(error)),
+      )
+  }
+
+  #observe(run: Track, update: SessionEvent) {
+    if (run.stop || this.#running.get(run.issue.id) !== run) return
+    run.lastMs = performance.now()
+    run.pid = update.pid
+    if (update.session_id) run.sessionId = update.session_id
+    if (update.event === 'session_started') run.turns++
+    run.events.push({ at: update.timestamp, event: update.event, message: update.message })
+    if (run.events.length > 24) run.events.shift()
+    if (update.rate_limits) this.#limits = update.rate_limits
+    for (const key of Object.keys(run.tokens) as (keyof Tokens)[]) {
+      const next = update.usage?.[key]
+      if (next !== undefined && next > run.tokens[key]) {
+        this.#totals[key] += next - run.tokens[key]
+        run.tokens[key] = next
+      }
+    }
+    if (update.event !== 'notification') {
+      this.#log('info', update.event, { ...issueFields(run.issue), session_id: run.sessionId, pid: run.pid })
+    }
+  }
+
+  async #finish(run: Track, error: string | null) {
+    const { issue, original, root, stop } = run
+    if (this.#running.get(issue.id) !== run) return
+    if (stop === 'terminal') await this.#clean(original, root)
+    this.#elapsed += performance.now() - run.startedMs
+    this.#running.delete(issue.id)
+    const failure = stop === 'stalled' ? 'stall timeout' : stop ? null : error
+    const status = stop ?? (failure ? 'failed' : 'completed')
+    this.#history.delete(issue.id)
+    this.#history.set(issue.id, {
+      issue,
+      original,
+      root,
+      events: run.events,
+      status,
+      error: failure,
+      attempt: run.attempt,
+    })
+    if (this.#history.size > 100) this.#history.delete(this.#history.keys().next().value!)
+    this.#log(failure ? 'warn' : 'info', 'worker_' + status, {
+      ...issueFields(issue),
+      session_id: run.sessionId,
+      reason: failure,
+    })
+    if (this.stopped || (stop && stop !== 'stalled')) return
+    this.#schedule(run, failure ? (run.attempt ?? 0) + 1 : 1, failure)
+  }
+
+  #schedule(previous: Pick<Retry, 'issue' | 'original' | 'root'>, attempt: number, error: string | null) {
+    if (this.stopped) return
+    const { issue, original, root } = previous
+    const delay = error === null ? 1000 : retryDelay(attempt, this.#current.workflow.maxRetryMs)
+    clearTimeout(this.#retries.get(issue.id)?.timer)
+    const entry: Retry = {
+      issue,
+      original,
+      root,
+      attempt,
+      error,
+      due: performance.now() + delay,
+      timer: setTimeout(() => void this.#enqueue(() => this.#retry(entry)), delay),
+    }
+    this.#retries.set(issue.id, entry)
+    this.#log('info', 'retry_scheduled', { ...issueFields(issue), attempt, delay_ms: delay, reason: error })
+  }
+  async #retry(entry: Retry) {
+    const { id } = entry.issue
+    if (this.#retries.get(id) !== entry) return
+    if (!(await this.#reload())) {
+      this.#schedule(entry, entry.attempt, 'workflow validation failed')
+      return
+    }
+    if (this.#retries.get(id) !== entry) return
+    const { workflow, tracker } = this.#current
+    let issue: Issue | undefined
+    try {
+      const fresh = await tracker.fetchIssuesByIds([id], this.#life.signal)
+      issue = fresh.find((i) => i.id === id)
+    } catch (error) {
+      this.#schedule(entry, entry.attempt + 1, 'retry refresh failed: ' + reason(error))
+      return
+    }
+    if (this.stopped) return
+    if (issue && matches(workflow.tracker.terminalStates, issue.state))
+      await this.#clean(entry.original, entry.root)
+    this.#retries.delete(id)
+    if (!issue || !eligible(issue, workflow.tracker)) {
+      this.#log('info', 'released', issueFields(entry.issue))
+      return
+    }
+    if (!this.#slots(issue)) {
+      this.#schedule({ ...entry, issue }, entry.attempt + 1, 'no available orchestrator slots')
+      return
+    }
+    this.#launch(issue, entry.attempt)
+  }
+
+  snapshot() {
+    const entries = [...this.#running.values()]
+    const stamp = performance.now()
+    const seconds = entries.reduce((ms, r) => ms + stamp - r.startedMs, this.#elapsed) / 1000
+    const running = entries.map(runningRow)
+    const retrying = [...this.#retries.values()].sort((a, b) => a.due - b.due).map(retryRow)
+    const recent = [...this.#history.values()].reverse().map((row) => ({
+      ...issueFields(row.issue),
+      title: row.issue.title,
+      status: row.status,
+      error: row.error,
+      at: row.events.at(-1)?.at ?? null,
+    }))
+    return {
+      generated_at: now(),
+      counts: { running: running.length, retrying: retrying.length },
+      running,
+      retrying,
+      recent: recent.slice(0, 15),
+      codex_totals: { ...this.#totals, seconds_running: seconds },
+      rate_limits: structuredClone(this.#limits),
+      poll_interval_ms: this.#current.workflow.pollMs,
+      concurrency: this.#current.workflow.concurrency,
+      last_poll_at: this.#lastPoll,
+      last_error: this.#configError ?? this.#trackerError,
+      tracker: this.#current.workflow.tracker.kind,
+    }
+  }
+
+  detail(identifier: string) {
+    const runs = [...this.#running.values()]
+    const running = runs.find((r) => r.issue.identifier === identifier)
+    const retry = [...this.#retries.values()].find((r) => r.issue.identifier === identifier)
+    const past = [...this.#history.values()].reverse().find((r) => r.issue.identifier === identifier)
+    const row = running ?? retry ?? past
+    if (!row) return undefined
+    let path: string | null = null
+    try {
+      path = workspacePath(row.root, row.original.identifier)
+    } catch {
+      /* A rejected identifier has no workspace. */
+    }
+    return {
+      ...issueFields(row.issue),
+      title: row.issue.title,
+      issue_url: row.issue.url,
+      status: running ? 'running' : retry ? 'retrying' : past?.status,
+      workspace: { path },
+      attempts: { current_retry_attempt: row.attempt },
+      running: running ? runningRow(running) : null,
+      retry: retry ? retryRow(retry) : null,
+      recent_events: structuredClone(running?.events ?? past?.events ?? []),
+      last_error: retry?.error ?? past?.error ?? null,
+    }
+  }
+
+  stop(): Promise<void> {
+    if (this.#stopping) return this.#stopping
+    this.#life.abort()
+    if (this.#started) unwatchFile(this.path, this.#changed)
+    clearTimeout(this.#timer)
+    for (const entry of this.#retries.values()) clearTimeout(entry.timer)
+    this.#retries.clear()
+    const running = [...this.#running.values()]
+    for (const run of running) this.#cancel(run, 'shutdown')
+    this.#stopping = Promise.all([this.#queue, ...running.map((r) => r.done)]).then(() => {})
+    return this.#stopping
+  }
+}

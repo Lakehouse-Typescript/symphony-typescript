@@ -1,0 +1,50 @@
+{
+  "name": "symphony-typescript",
+  "version": "0.1.0",
+  "description": "Run repository workflows in isolated workspaces from Linear or a local task file.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "symphony": "dist/cli.js",
+    "symphony-typescript": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "examples",
+    "NOTICE",
+    "FEATURES.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && cp src/dashboard.html dist/dashboard.html && chmod +x dist/cli.js",
+    "start": "node dist/cli.js",
+    "demo": "npm run build && node examples/demo.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write src test examples scripts package.json tsconfig.json",
+    "format:check": "prettier --check src test examples scripts package.json tsconfig.json",
+    "test:package": "node scripts/package-smoke.mjs",
+    "prepack": "npm run build",
+    "test:protocol": "npm run build && node scripts/protocol-smoke.mjs",
+    "test:linear": "npm run build && node scripts/linear-smoke.mjs"
+  },
+  "dependencies": {
+    "liquidjs": ">=10.24.0",
+    "yaml": ">=2.7.0"
+  },
+  "devDependencies": {
+    "@types/node": ">=22.15.0",
+    "prettier": ">=3.5.0",
+    "typescript": ">=5.9.0"
+  }
+}
