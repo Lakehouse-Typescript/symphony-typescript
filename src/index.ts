@@ -24,3 +24,4 @@ export { Orchestrator, compareIssues, eligible, retryDelay, type OrchestratorOpt
 export { runAttempt, type RunContext } from './worker.js'
 export { type SessionEvent, type Tokens } from './session.js'
 export { serveStatus } from './http.js'
+export { isSymphonyError } from './error-catalog.js'

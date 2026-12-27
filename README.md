@@ -130,9 +130,10 @@ Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
 
 ## Handle errors
 
-Import `SymphonyError` and `isSymphonyError` from
-`symphony-typescript/errors`. Use `isSymphonyError(error, 'invalid_workflow')` to narrow a caught value and its
-`category` in TypeScript. The guard checks the error class and the exact category.
+Import `SymphonyError` and `isSymphonyError` from `symphony-typescript` or
+`symphony-typescript/errors`. Use `isSymphonyError(error, 'invalid_workflow')`
+to narrow a caught value and its `category` in TypeScript. The guard checks
+the error class and the exact category.
 
 ## Resource cleanup
 
