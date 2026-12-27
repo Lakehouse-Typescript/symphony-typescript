@@ -115,6 +115,17 @@ try {
 | `npm run test:github` | Offline GitHub Issues, Projects and pull request checks using a loopback fixture |
 | `npm run test:linear` | Optional, read-only check of the selected Linear project |
 
+### Resume work after restart
+
+The recovery suite restarts with an outstanding retry and checks that its
+original deadline and attempt count survive. It also traces a paused task
+through explicit resume.
+
+```sh
+npm run build
+node --test test/recovery.test.mjs
+```
+
 Licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
 
 ## Handle errors
