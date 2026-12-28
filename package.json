@@ -2,11 +2,19 @@
   "name": "symphony-typescript",
   "version": "0.1.0",
   "description": "Run isolated repository workflows from GitHub Issues, GitHub Projects, Linear or a local task file.",
+  "keywords": [
+    "symphony",
+    "workflow",
+    "automation",
+    "github",
+    "linear",
+    "typescript"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Lakehouse-Typescript/symphony-typescript.git"
   },
-  "homepage": "https://github.com/Lakehouse-Typescript/symphony-typescript",
+  "homepage": "https://github.com/Lakehouse-Typescript/symphony-typescript#readme",
   "bugs": {
     "url": "https://github.com/Lakehouse-Typescript/symphony-typescript/issues"
   },
@@ -36,7 +44,8 @@
     "dist",
     "examples",
     "NOTICE",
-    "FEATURES.md"
+    "FEATURES.md",
+    "GUIDE.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && cp src/dashboard.html dist/dashboard.html && chmod +x dist/cli.js",
