@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createRequire } from 'node:module'
 import { parseArgs } from 'node:util'
 import { reason, safeLog, SymphonyError } from './core.js'
 import { Orchestrator } from './scheduler.js'
@@ -12,12 +13,20 @@ const help = [
   '  --check       Validate workflow and tracker configuration, then exit',
   '  --port PORT   Serve the local dashboard on 127.0.0.1 (0 selects a free port)',
   '  -h, --help    Show this help',
+  '  --version     Print the installed version',
   '',
   'The default workflow is ./WORKFLOW.md. Stop with Ctrl+C.',
+  '',
+  'Example:',
+  '  symphony WORKFLOW.md --check',
 ].join('\n')
 
 const log = safeLog()
 async function main() {
+  if (process.argv.length === 3 && process.argv[2] === '--version') {
+    console.log(createRequire(import.meta.url)('../package.json').version)
+    return
+  }
   let args
   try {
     args = parseArgs({
@@ -30,7 +39,7 @@ async function main() {
       },
     })
   } catch {
-    throw new SymphonyError('invalid_arguments', help)
+    throw new SymphonyError('invalid_arguments', 'Check the workflow path and options with symphony --help')
   }
   const { positionals, values } = args
   if (values.help) {

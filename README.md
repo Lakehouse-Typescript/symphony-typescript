@@ -1,24 +1,26 @@
-# Symphony TypeScript — Task scheduling for repository workflows
+# Symphony TypeScript
 
-Run a repository workflow for each eligible task in GitHub Issues, GitHub Projects, Linear or a local JSON file. A shared queue controls concurrency, and each task gets a reusable workspace.
+Schedule repository work from GitHub Issues, GitHub Projects, Linear or a local JSON file. You choose how many tasks can run together. Each task keeps its own workspace across runs.
 
 Node.js 22.15+ · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/symphony-typescript/blob/main/FEATURES.md) · [Workflows and integrations](GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notices](NOTICE)
 
 ## Quick start
 
-Use a trusted Linux checkout with Bash and `flock` from util-linux. The [offline demo](examples/demo.mjs) uses a [local worker](examples/demo-worker.mjs) and temporary directories.
+The [offline demo](examples/demo.mjs) runs three tasks in temporary directories using a [local worker](examples/demo-worker.mjs). Start from a trusted checkout on Linux with Bash and `flock` from util-linux.
 
 ```sh
 npm ci
 npm run demo -- --once
 ```
 
-Look for three workspaces, six turns and three handoffs. To explore the same workflow in a browser, run `npm run demo` and open the loopback URL from the terminal. Watch three tasks share two slots and inspect each generated `RESULT.md`.
+The last line reads `Verified three workspaces, six turns and three handoffs.`
+
+Run `npm run demo`, then open the dashboard URL printed in the terminal. Two tasks can run at once, so the third starts when a slot opens. Each workspace gets its own `RESULT.md`.
 
 Press Ctrl+C to close the dashboard and remove the demo directories.
 
 ## Prepare a workflow
 
-Run `npm start -- --check` after building to validate [WORKFLOW.md](https://github.com/Lakehouse-Typescript/symphony-typescript/blob/main/WORKFLOW.md). Review the [task lifecycle](GUIDE.md#run-your-own-tasks) before adding eligible work. The scheduler starts those tasks automatically and can use paid services.
+Run `npm start -- --check` after building to validate [WORKFLOW.md](https://github.com/Lakehouse-Typescript/symphony-typescript/blob/main/WORKFLOW.md). The scheduler starts eligible tasks automatically and can use paid services. Review the [task lifecycle](GUIDE.md#run-your-own-tasks) before connecting your own queue.
 
 [Resume a task](GUIDE.md#resume-a-task) · [GitHub](GUIDE.md#run-with-github) · [Linear](GUIDE.md#run-with-linear) · [Service specification](https://github.com/openai/symphony/blob/main/SPEC.md)
