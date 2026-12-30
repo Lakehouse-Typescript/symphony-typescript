@@ -59,7 +59,10 @@
     "prepack": "npm run build",
     "test:protocol": "npm run build && node scripts/protocol-smoke.mjs",
     "test:github": "npm run build && node --test test/github.test.mjs",
-    "test:linear": "npm run build && node scripts/linear-smoke.mjs"
+    "test:linear": "npm run build && node scripts/linear-smoke.mjs",
+    "lint": "node scripts/lint.mjs",
+    "lint:folders": "node scripts/lint.mjs --folders",
+    "lint:code": "oxlint . --disable-nested-config --format unix"
   },
   "dependencies": {
     "liquidjs": ">=10.24.0",
@@ -67,6 +70,7 @@
   },
   "devDependencies": {
     "@types/node": ">=22.15.0",
+    "oxlint": ">=1.95.0",
     "prettier": ">=3.5.0",
     "typescript": ">=5.9.0"
   }
