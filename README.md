@@ -2,7 +2,7 @@
 
 Schedule repository work from GitHub Issues, GitHub Projects, Linear or a local JSON file. You choose how many tasks can run together. Each task keeps its own workspace across runs.
 
-Node.js 22.15+ · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/symphony-typescript/blob/main/FEATURES.md) · [Workflows and integrations](GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notices](NOTICE)
+Node.js 22.15+ · [Quick start](#quick-start) · [CLI](#command-line) · [Features](https://github.com/Lakehouse-Typescript/symphony-typescript/blob/main/FEATURES.md) · [Workflows and integrations](GUIDE.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notices](NOTICE)
 
 ## Quick start
 
@@ -22,5 +22,11 @@ Press Ctrl+C to close the dashboard and remove the demo directories.
 ## Prepare a workflow
 
 Run `npm start -- --check` after building to validate [WORKFLOW.md](https://github.com/Lakehouse-Typescript/symphony-typescript/blob/main/WORKFLOW.md). The scheduler starts eligible tasks automatically and can use paid services. Review the [task lifecycle](GUIDE.md#run-your-own-tasks) before connecting your own queue.
+
+## Command line
+
+After `npm run build`, use `node dist/cli.js --help` for options or `node dist/cli.js --version` to check the version. The installed command is `symphony`.
+
+From a trusted workflow directory, run `node dist/cli.js WORKFLOW.md --check` to validate the configuration before starting a worker. Use the path to your workflow file if it has another name.
 
 [Resume a task](GUIDE.md#resume-a-task) · [GitHub](GUIDE.md#run-with-github) · [Linear](GUIDE.md#run-with-linear) · [Service specification](https://github.com/openai/symphony/blob/main/SPEC.md)
