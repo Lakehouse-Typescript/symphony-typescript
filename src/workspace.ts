@@ -149,3 +149,5 @@ export class Workspace {
     this.log('info', 'workspace_removed', issueFields(this.issue))
   }
 }
+
+export type { Hook as WorkspaceHook }

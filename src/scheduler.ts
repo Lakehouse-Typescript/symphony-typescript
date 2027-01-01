@@ -53,7 +53,7 @@ export interface OrchestratorOptions {
   worker?: (context: RunContext) => Promise<void>
   trackerFactory?: (workflow: Workflow, env: NodeJS.ProcessEnv, log: Log) => Tracker
 }
-type ResumeStatus = 'resumed' | 'not_blocked' | 'inactive' | 'busy' | 'unavailable'
+export type ResumeStatus = 'resumed' | 'not_blocked' | 'inactive' | 'busy' | 'unavailable'
 interface Binding {
   workflow: Workflow
   tracker: Tracker
