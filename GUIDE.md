@@ -1,4 +1,6 @@
-# Symphony TypeScript — Workflows and integrations
+# Workflows and integrations in Symphony TypeScript
+
+<a id="symphony-typescript--workflows-and-integrations"></a>
 
 [Project and setup](README.md)
 

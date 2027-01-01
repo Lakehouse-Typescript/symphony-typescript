@@ -20,7 +20,7 @@ The CLI accepts `symphony [path] [--check] [--port PORT]`. The default path is `
 | `command` | The standard app-server command from the specification. Bash expands shell variables. |
 | `approval_policy` | `never`. The client declines command and file approvals, grants an empty permission set, and ends a turn requiring user input or elicitation. |
 | `thread_sandbox` | `workspace-write` |
-| `turn_sandbox_policy` | Workspace writes are limited to the selected directory with network access disabled and shared temporary directories excluded. Explicit policies pass through to the server. A read-only thread defaults to a read-only turn. |
+| `turn_sandbox_policy` | The sandbox confines writes to the selected directory, blocks network access and keeps shared temporary directories outside the workspace. Explicit policies pass through to the server. A read-only thread defaults to a read-only turn. |
 | `read_timeout_ms` | 5,000 ms per synchronous protocol request |
 | `turn_timeout_ms` | 3,600,000 ms of stream silence, reset with each incoming frame |
 | `stall_timeout_ms` | 300,000 ms of event inactivity, checked during reconciliation. Set to zero or below to disable this check. |
@@ -32,13 +32,13 @@ The prompt uses strict Liquid with `issue` and `attempt` in scope. The first att
 
 ## Tracker profiles
 
-All adapters return unique dispatch IDs and complete task snapshots. State and label comparisons trim whitespace and ignore case. Labels are lowercase, deduplicated and nonblank. Integer priorities 1 through 4 sort first, then other values. Creation time sorts oldest first, followed by identifier. Optional timestamps become UTC ISO strings for valid RFC 3339 instants. Missing or unusable metadata becomes null or an empty list. A malformed candidate is logged and omitted. A malformed requested snapshot fails the entire refresh. An empty state or ID list returns an empty array immediately.
+All adapters return unique dispatch IDs and complete task snapshots. State and label comparisons trim whitespace and ignore case. Labels are lowercase, deduplicated and nonblank. Integer priorities 1 through 4 sort first, then other values. Creation time sorts oldest first, followed by identifier. Optional timestamps become UTC ISO strings for valid RFC 3339 instants. The default for absent or malformed metadata is null or an empty list. A malformed candidate is logged and omitted. A malformed requested snapshot fails the entire refresh. An empty state or ID list returns an empty array immediately.
 
 ### Local JSON
 
 Use `kind: file` with a required `provider.path`. The path supports the workflow's local path expansion rules. The adapter reads the complete JSON array on each lookup. Save updates by replacing the file atomically when writing from another process.
 
-Each record supplies nonblank strings for `id`, `identifier`, `title` and `state`, plus a boolean `dispatchable`. Use a stable opaque ID, a distinct human identifier for each task, and an explicit routing decision. Optional fields are `description`, `priority`, `branch_name`, `url`, `assignee_id`, `labels`, `blocked_by`, `native_ref`, `created_at` and `updated_at`. A blocker holds an ID, identifier and state. Keep `native_ref` limited to public task metadata because templates can read it. The file adapter is read-only and credential-free.
+Each record supplies nonblank strings for `id`, `identifier`, `title` and `state`, plus a boolean `dispatchable`. Use a stable opaque ID, a distinct human identifier for each task, and an explicit routing decision. Optional fields are `description`, `priority`, `branch_name`, `url`, `assignee_id`, `labels`, `blocked_by`, `native_ref`, `created_at` and `updated_at`. A blocker holds an ID, identifier and state. Store only public task metadata in `native_ref` because templates can read it. The file adapter is read-only and credential-free.
 
 ### GitHub Issues and Projects
 
@@ -78,7 +78,7 @@ Use `kind: linear`. The provider accepts these fields. The first four also work 
 
 Project and state filters use Linear's native names. Reads use 50 tasks per cursor page and up to 50 IDs per refresh. Each request has a 30-second timeout. The first 50 labels and inverse relations supply labels and blocker metadata. Todo tasks wait for terminal blockers and complete relation data. The assignee rule applies in every state. Linear's task ID becomes `id`, the ticket key becomes `identifier`, and `native_ref` is null. Active candidates include tasks whose routing flag is false so the scheduler can apply its own rules.
 
-When enabled, `linear_graphql` accepts an object with a nonblank `query` string and optional `variables` object. The host sends the operation once using the session's original endpoint and credential. The token's full permissions apply, including writes across accessible projects. Use a narrowly scoped test account and idempotent mutations. The result contains a success flag and a JSON text item with `data` or a concise `error`. Provider errors and unsupported calls return a failure result. The workflow owns further retry decisions for tool requests.
+When enabled, `linear_graphql` accepts an object with a nonblank `query` string and optional `variables` object. The host sends the operation once using the session's original endpoint and credential. The token's full permissions apply, including writes across accessible projects. Use a narrowly scoped test account and idempotent mutations. The result contains a success flag and a JSON text item with `data` or a concise `error`. For a provider error or a method outside the tool’s API, use the failure result to decide whether the workflow should retry.
 
 ## Scheduling and recovery
 
@@ -105,7 +105,7 @@ Workspace names retain ASCII letters, digits, periods, underscores and hyphens. 
 
 ## Status and errors
 
-Structured key-value logs go to stderr. They identify the task, session, outcome and concise error category. The optional loopback server exposes the dashboard at `/`, a snapshot at `GET /api/v1/state`, per-task events at `GET /api/v1/<encoded identifier>` and immediate polling through `POST /api/v1/refresh`. The snapshot includes `running`, `retrying`, `blocked` and `reviewing` arrays with matching counts. Use `POST /api/v1/<encoded identifier>/resume` to start a fresh attempt for a blocked task. Refresh and successful resumes return 202. A missing block returns 404, an inactive task or busy slot returns 409, and a failed eligibility check returns 503. Unknown tasks return 404, unsupported methods return 405, and an unavailable scheduler returns 503. Treat access to the local machine as access to this unauthenticated status surface.
+Structured key-value logs go to stderr. They identify the task, session, outcome and concise error category. The optional loopback server exposes the dashboard at `/`, a snapshot at `GET /api/v1/state`, per-task events at `GET /api/v1/<encoded identifier>` and immediate polling through `POST /api/v1/refresh`. The snapshot includes `running`, `retrying`, `blocked` and `reviewing` arrays with matching counts. Use `POST /api/v1/<encoded identifier>/resume` to start a fresh attempt for a blocked task. Refresh and successful resumes return 202. For 404, check the task ID and confirm that the task is blocked if you are resuming it. An inactive task or busy slot returns 409. For 405, use the method listed for the endpoint. A failed eligibility check or scheduler outage returns 503. Treat access to the local machine as access to this unauthenticated status surface.
 
 Aggregate token counters use changes in cumulative thread totals. Runtime adds elapsed time across simultaneous and finished attempts. The service keeps up to 24 events per task and the latest attempt for 100 finished tasks. The summary shows the 15 most recent tasks.
 
