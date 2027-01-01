@@ -48,6 +48,7 @@
     "GUIDE.md"
   ],
   "scripts": {
+    "cli": "node dist/cli.js",
     "build": "tsc -p tsconfig.json && cp src/dashboard.html dist/dashboard.html && chmod +x dist/cli.js",
     "start": "node dist/cli.js",
     "demo": "npm run build && node examples/demo.mjs",

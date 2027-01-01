@@ -1,5 +1,9 @@
 # Workflow and operations
 
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Guide](GUIDE.md)
+
+[Configuration](#configuration) · [Tracker profiles](#tracker-profiles) · [Scheduling and recovery](#scheduling-and-recovery) · [Trust and workspaces](#trust-and-workspaces) · [Status and errors](#status-and-errors)
+
 ## Configuration
 
 The CLI accepts `symphony [path] [--check] [--port PORT]`. The default path is `WORKFLOW.md` in the current directory. The file begins with a YAML mapping between two lines containing `---`, followed by a Markdown prompt. The [upstream field reference](https://github.com/openai/symphony/blob/main/SPEC.md#53-front-matter-schema) gives the canonical section names. Unknown fields remain available for extensions.

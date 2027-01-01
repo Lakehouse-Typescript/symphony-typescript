@@ -1,5 +1,9 @@
 # Workflows and integrations in Symphony TypeScript
 
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Features](FEATURES.md)
+
+[Run your own tasks](#run-your-own-tasks) · [Resume a task](#resume-a-task) · [Run with GitHub](#run-with-github) · [Run with Linear](#run-with-linear) · [Use the library](#use-the-library) · [Handle errors](#handle-errors) · [Resource cleanup](#resource-cleanup) · [Development](#development)
+
 <a id="symphony-typescript--workflows-and-integrations"></a>
 
 [Project and setup](README.md)
