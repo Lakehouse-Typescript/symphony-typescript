@@ -1,4 +1,4 @@
-# Symphony TypeScript
+# Symphony TypeScript - Schedule repository workflows from GitHub and Linear
 
 Schedule repository work from GitHub Issues, GitHub Projects, Linear or a local JSON file. You choose how many tasks can run together. Each task keeps its own workspace across runs.
 
